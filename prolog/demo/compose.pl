@@ -164,9 +164,7 @@ rotated_cell(P, X0, Y0) :-
 
 hue_colour(Hue, Hex) :-
     new(C, colour(@default, Hue, 80, 70, @default, hsv)),
-    get(C, red, R), get(C, green, G), get(C, blue, B),
-    format(atom(Hex), '#~|~`0t~16r~2+~|~`0t~16r~2+~|~`0t~16r~2+',
-           [R, G, B]).
+    get(C, hex, Hex).
 
 %!  rotate_at(+Picture, +Figure, +X, +Y, +Angle) is det.
 %!  rotate_at(+Picture, +Figure, +X, +Y, +Angle, +Shift) is det.

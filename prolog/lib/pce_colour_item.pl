@@ -844,10 +844,7 @@ colour_value_name(Colour, Name) :-
 
 colour_hex(Name, Hex) :-
     get(@pce, convert, Name, colour, Colour),
-    get(Colour, red, R),
-    get(Colour, green, G),
-    get(Colour, blue, B),
-    format(atom(Hex), '#~|~`0t~16r~2+~|~`0t~16r~2+~|~`0t~16r~2+', [R,G,B]).
+    get(Colour, hex, Hex).
 
 origin_text(desktop(Theme, matches), Text) :-
     format(atom(Text), 'desktop colour, as the ~w theme matches the desktop',

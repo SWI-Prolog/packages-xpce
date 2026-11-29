@@ -593,8 +593,8 @@ depgraph_term(W, Engine, Ids, graph(Options, Nodes, Edges)) :-
     get(W, places, Places),
     get(W, class_variable_value, node_background, BG),
     get(W, class_variable_value, node_colour, FG),
-    colour_name(BG, Fill),
-    colour_name(FG, Text),
+    get(BG, hex, Fill),
+    get(FG, hex, Text),
     (   Engine == dot
     ->  GAttrs = [rankdir='LR', nodesep=0.25, ranksep=0.8]
     ;   Places \== []                  % removing overlap moves fixed nodes
@@ -631,13 +631,6 @@ depgraph_term(W, Engine, Ids, graph(Options, Nodes, Edges)) :-
                      '~w uses ~D predicates of ~w\n(right-click to show them)',
                      [IBase, N, EBase])
             ), Edges).
-
-%   The name of a colour for graphviz: #RRGGBB
-
-colour_name(Colour, Name) :-
-    get(Colour, red, R), get(Colour, green, G), get(Colour, blue, B),
-    format(atom(Name), '#~|~`0t~16r~2+~|~`0t~16r~2+~|~`0t~16r~2+',
-           [R, G, B]).
 
 %   The tooltip of a file: its full path and its name relative to a
 %   path alias, such as library(lists).

@@ -248,6 +248,15 @@ getLookupColour(Class class, Name name, Int r, Int g, Int b, Int a, Name model)
 
 
 static Name
+getHexColour(Colour c)
+{ answer(defcolourname(getRedColour(c),
+		       getGreenColour(c),
+		       getBlueColour(c),
+		       getAlphaColour(c)));
+}
+
+
+static Name
 getStorageReferenceColour(Colour c)
 { if ( c->kind == NAME_named || c->kind == NAME_theme )
     answer(c->name);
@@ -862,6 +871,8 @@ static getdecl get_colour[] =
      NAME_colour, "RGB red component"),
   GM(NAME_alpha, 0, "0..255", NULL, getAlphaColour,
      NAME_colour, "RGBA alpha component"),
+  GM(NAME_hex, 0, "name", NULL, getHexColour,
+     NAME_colour, "Value as #rrggbb, or #rrggbbaa if not opaque"),
   GM(NAME_hue, 0, "0..360", NULL, getHueColour,
      NAME_colour, "Hue from the HSV-model"),
   GM(NAME_saturation, 0, "0..100", NULL, getSaturationColour,

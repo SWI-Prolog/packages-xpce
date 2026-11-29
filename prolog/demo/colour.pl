@@ -142,8 +142,5 @@ open_hsv(CB, DictItem) :-
 copy_hex(DictItem) :-
     get(DictItem, key, ColourName),
     new(C, colour(ColourName)),
-    get(C, red,   R),
-    get(C, green, G),
-    get(C, blue,  B),
-    format(string(Hex), '#~`0t~16r~2+~`0t~16r~2+~`0t~16r~2+', [R,G,B]),
+    get(C, hex, Hex),
     send(@display, copy, Hex).

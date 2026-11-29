@@ -1852,20 +1852,7 @@ graph_colours(W, colours(FG)) :-
     ->  Colour = Colour0
     ;   get(@display, foreground, Colour)
     ),
-    colour_hex(Colour, FG).
-
-colour_hex(Colour, Hex) :-
-    get(Colour, red, R0),
-    get(Colour, green, G0),
-    get(Colour, blue, B0),
-    maplist(byte, [R0,G0,B0], [R,G,B]),
-    format(atom(Hex), '#~|~`0t~16r~2+~|~`0t~16r~2+~|~`0t~16r~2+', [R,G,B]).
-
-byte(V, B) :-
-    (   V > 255
-    ->  B is V >> 8
-    ;   B = V
-    ).
+    get(Colour, hex, FG).
 
 %!  call_graph(+Tool, +Data, +Limits, -Edges) is det.
 %

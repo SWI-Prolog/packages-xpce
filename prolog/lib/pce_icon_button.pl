@@ -114,7 +114,7 @@ icon_image(B, File, Size, Image) :-
     symbolic_svg(File, SVG),
     !,
     get(B, class_variable_value, symbolic_colour, Colour),
-    colour_hex(Colour, Hex),
+    get(Colour, hex, Hex),
     get(Size, width, W),
     get(Size, height, H),
     (   symbolic_image(File, W, H, Hex, Image)
@@ -164,8 +164,3 @@ symbolic_svg(File, SVG) :-
         fail
     ).
 
-colour_hex(Colour, Hex) :-
-    get(Colour, red, R),
-    get(Colour, green, G),
-    get(Colour, blue, B),
-    format(atom(Hex), '#~|~`0t~16r~2+~`0t~16r~2+~`0t~16r~2+', [R, G, B]).

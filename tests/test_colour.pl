@@ -253,6 +253,11 @@ test(colour_names_protected, [R == 250]) :- % kernel keeps pointers
     new(C, colour(salmon)),
     get(C, red, R).
 
+test(hex, [Named, RGB, Alpha] == ['#cccccc', '#0a1b2c', '#ff008040']) :-
+    get(colour(grey80), hex, Named),
+    get(colour(@default, 10, 27, 44), hex, RGB),
+    get(colour(@default, 255, 0, 128, 64), hex, Alpha).
+
 :- end_tests(colour).
 
 
