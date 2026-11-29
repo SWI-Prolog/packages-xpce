@@ -1549,6 +1549,46 @@ getAbsolutePositionGraphical(Graphical gr, Device dev)
 }
 
 
+/* The position on the frame of the point Pos, relative to the area of
+ * Gr (see getAreaPositionEvent()).  Unlike getFramePositionGraphical()
+ * plus Pos, this follows the transformations of the figures Gr is in,
+ * such that, e.g., a popup on a zoomed graphical opens at the pointer.
+ */
+
+Point
+getFramePositionPointGraphical(Graphical gr, Point pos)
+{ if ( !instanceOfObject(gr, ClassWindow) && deviceChainHasTransform(gr) )
+  { PceWindow w = getWindowGraphical(gr);
+    double wx, wy;
+
+    if ( w && graphicalToWindowCoord(gr,
+				     (double)valInt(pos->x),
+				     (double)valInt(pos->y),
+				     &wx, &wy) )
+    { int ox, oy;
+      FrameObj fr = getFrameWindow(w, OFF);
+
+      offset_window(w, &ox, &oy);	/* scroll offset */
+      if ( fr )
+      { float fox = 0.0, foy = 0.0;
+	ws_window_frame_position(w, fr, &fox, &foy);
+	ox += fox;
+	oy += foy;
+      }
+      answer(answerObject(ClassPoint,
+			  toInt((intptr_t)floor(wx + ox + 0.5)),
+			  toInt((intptr_t)floor(wy + oy + 0.5)), EAV));
+    }
+  }
+
+  Point offset = getFramePositionGraphical(gr);
+  if ( !offset )
+    fail;
+  plusPoint(offset, pos);
+  answer(offset);
+}
+
+
 Point
 getFramePositionGraphical(Graphical gr)
 { Int x, y;

@@ -97,6 +97,7 @@ COMMON(status)	get_absolute_xy_graphical(Graphical gr, Device *dev, Int *X, Int 
 COMMON(Int)	getAbsoluteXGraphical(Any gr, Device dev);
 COMMON(Int)	getAbsoluteYGraphical(Any gr, Device dev);
 COMMON(Point)	getFramePositionGraphical(Graphical gr);
+COMMON(Point)	getFramePositionPointGraphical(Graphical gr, Point pos);
 COMMON(Size)	getSizeGraphical(Graphical gr);
 COMMON(status)	appendDialogItemNetworkDevice(Device dev, Graphical gr1);
 COMMON(status)	aboveGraphical(Graphical gr1, Graphical gr2);

@@ -59,7 +59,8 @@ setup_headless :-
 
 test_event_transform :-
     run_tests([ event_transform_position,
-                event_transform_round_trip
+                event_transform_round_trip,
+                event_area_position
               ]).
 
 %!  point_eq(+P, +X, +Y) is semidet.
@@ -207,3 +208,33 @@ test(no_transform_is_exact_integer) :-
              point_eq(Back, Lx, Ly) )).
 
 :- end_tests(event_transform_round_trip).
+
+
+:- begin_tests(event_area_position).
+
+%   <-area_position relative to a device is relative to the area of
+%   that device, also if the event was received by another graphical
+%   whose area does not start at its origin.  Was relative to the area
+%   of the receiver, which made the event outside an xdot edge while
+%   inspecting for a tooltip.
+
+test(other_receiver, [X-Y-Inside == 5-5-true]) :-
+    new(P, picture('', size(400, 400))),
+    new(D, device),
+    send(D, display, new(B, box(40, 40)), point(0, 0)),
+    send(P, display, D, point(100, 100)),
+    new(D2, device),
+    send(D2, display, box(20, 20), point(30, 40)),
+    send(P, display, D2, point(250, 30)),
+    send(P, open),
+    get(B, window_point, point(5, 5), point(WX, WY)),
+    make_event(P, WX, WY, E),
+    send(E, slot, receiver, D2),
+    get(E, area_position, D, point(X, Y)),
+    (   send(E, inside, D)
+    ->  Inside = true
+    ;   Inside = false
+    ),
+    send(P, destroy).
+
+:- end_tests(event_area_position).

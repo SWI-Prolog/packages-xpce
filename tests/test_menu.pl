@@ -48,7 +48,7 @@ test_menu :-
     run_tests([menu_kind, menu_solo, menu_keyboard, menu_accelerator,
                menu_mnemonic,
                menu_layout, menu_max_value_width, menu_markup,
-               menu_bar]).
+               menu_bar, popup_position]).
 
 %   toggle_menu(-Dialog, -Menu, -Log)
 %
@@ -478,3 +478,40 @@ test(clear_resets_current, C == @nil) :-
     send(MB, free).
 
 :- end_tests(menu_bar).
+
+
+:- begin_tests(popup_position).
+
+%   True if popups can be opened: not so with the dummy video driver.
+
+popup_windows :-
+    \+ getenv('SDL_VIDEODRIVER', dummy).
+
+popup_frame_position(Popup, Gr, Pos, X-Y) :-
+    send(Popup, open, Gr, Pos),
+    get(Popup?frame, position, point(X, Y)),
+    send(Popup, close).
+
+%   A popup opened on a graphical in a zoomed figure opens at the
+%   pointer, i.e., where the same popup opens on the window at the
+%   position of the event in the window.
+
+test(zoomed, [condition(popup_windows), OnBox == OnWindow]) :-
+    new(P, picture('', size(600, 600))),
+    new(Fig, figure),
+    send(Fig, display, new(B, box(80, 80)), point(400, 400)),
+    send(P, display, Fig, point(0, 0)),
+    new(T, transform),
+    send(T, scale, 0.5),
+    send(Fig, transform, T),
+    send(P, open),
+    get(B, window_point, point(10, 10), point(WX, WY)),
+    new(E, event(ms_right_down, P, WX, WY)),
+    get(E, area_position, B, point(BX, BY)),
+    new(Popup, popup),
+    send_list(Popup, append, [menu_item(a), menu_item(b)]),
+    popup_frame_position(Popup, B, point(BX, BY), OnBox),
+    popup_frame_position(Popup, P, point(WX, WY), OnWindow),
+    send(P, destroy).
+
+:- end_tests(popup_position).

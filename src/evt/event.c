@@ -903,7 +903,7 @@ get_xy_event(EventObj ev, Any obj, BoolObj area, Int *rx, Int *ry)
   if ( area == ON &&
        instanceOfObject(obj, ClassDevice) &&
        !instanceOfObject(obj, ClassWindow) )
-  { Device dev = (Device) ev->receiver;
+  { Device dev = obj;
     x -= event_coord(dev->area->x, sub) - event_coord(dev->offset->x, sub);
     y -= event_coord(dev->area->y, sub) - event_coord(dev->offset->y, sub);
   }
