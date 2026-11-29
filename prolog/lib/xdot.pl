@@ -325,6 +325,26 @@ edge_endpoints(Edge, Index, Tail, Head) :-
 
 variable(url, name*, get,
          "Graphviz URL attribute, if set on the source object").
+variable(tooltip_goal, prolog, send,
+         "Goal that makes the tooltip when it is first needed").
+
+%   The tooltip is made from ->tooltip_goal when the pointer first rests
+%   on the group: call(Goal, Tooltip) yields a string or a graphical
+%   (see library(help_message)).  It is then kept as the tooltip.
+
+help_message(G, What:{tag,summary}, Ev:[event],
+             Msg:'string|graphical') :<-
+    "Tooltip, made by <-tooltip_goal on first use"::
+    (   What == tag,
+        get(G, slot, tooltip_goal, Goal),
+        Goal \== @nil,                  % never set
+        Goal \== none                   % used
+    ->  send(G, slot, tooltip_goal, none),
+        catch(call(Goal, Msg0), E, (print_message(error, E), fail)),
+        send(G, help_message, tag, Msg0),
+        Msg = Msg0
+    ;   get_super(G, help_message, What, Ev, Msg)
+    ).
 
 in_event_area(G, X:int, Y:int) :->
     "Succeed only if X,Y lands on the actual shape of some member"::
@@ -533,6 +553,8 @@ edges(N, Edges:chain) :<-
 
 variable(tail, name, get, "Tail node name").
 variable(head, name, get, "Head node name").
+variable(label_hovered, bool := @off, get,
+         "The pointer is on my label").
 
 initialise(E, Edge:prolog, Tail:name, Head:name, Ymax:num) :->
     "Render the edge's graphicals; name self after the edge id or Tail-Head"::
@@ -571,6 +593,68 @@ opaque_label(E, T:text, Colour:colour) :->
     send(E, display, B),
     send(B, center, T?center),
     send(B, hide, T).
+
+%   While the pointer is on the label of the edge, the edge and the two
+%   nodes it connects are highlighted as a node is when the pointer is
+%   on it (see xdot_node->event).  Moving from the line to the label
+%   does not enter my area, so this also follows the pointer moving
+%   inside it.
+
+event(E, Ev:event) :->
+    "Highlight me and my nodes while the pointer is on my label"::
+    (   send(Ev, is_a, area_exit)
+    ->  send(E, hover_label, @off)
+    ;   (   send(Ev, is_a, area_enter)
+        ;   send(Ev, is_a, loc_move)
+        )
+    ->  (   on_label(E, Ev)
+        ->  send(E, hover_label, @on)
+        ;   send(E, hover_label, @off)
+        )
+    ;   true
+    ),
+    send_super(E, event, Ev).
+
+hover_label(E, On:bool) :->
+    "Highlight me and my nodes if On, else restore"::
+    (   get(E, label_hovered, On)
+    ->  true
+    ;   send(E, slot, label_hovered, On),
+        (   On == @on
+        ->  Colour = red
+        ;   Colour = @nil
+        ),
+        send(E, highlight, Colour),
+        forall(( member(End, [tail, head]),
+                 get(E, End, Name),
+                 get(E, device, D),
+                 get(D, member, Name, Node)
+               ),
+               send(Node, highlight, Colour))
+    ).
+
+%   on_label(+Edge, +Event) is semidet.
+%
+%   True if Event is on a label of Edge, with a margin of 3 pixels.
+
+on_label(E, Ev) :-
+    get(Ev, position, E, point(X, Y)),
+    label_graphical(E, L),
+    get(L, area, area(LX, LY, LW, LH)),
+    M = 3,
+    X >= LX-M, X =< LX+LW+M,
+    Y >= LY-M, Y =< LY+LH+M,
+    !.
+
+label_graphical(E, L) :-
+    get(E?graphicals, find_all, message(@arg1, instance_of, text), Ch),
+    chain_list(Ch, Texts),
+    member(L, Texts).
+label_graphical(E, L) :-
+    send(E, has_get_method, label),
+    get(E, label, L),
+    L \== @nil,
+    \+ send(L, instance_of, text).
 
 popup(E, P:'popup*') :<-
     "Own popup slot if set, else container xdot's <-edge_popup"::
@@ -624,23 +708,76 @@ click handlers and highlighting.
     ...
     send(F, display, graphviz_edge(a, b, text('2x'))),
     send(F, lay_out, [rankdir='LR']).
+
+If ->movable_nodes is @on, the user can move the nodes by dragging
+them.  Graphviz then routes the edges again, keeping the nodes where
+they are (->reroute).
 */
 
 :- pce_begin_class(graphviz_figure, xdot,
                    "Graph of XPCE graphicals laid out by graphviz").
 
+variable(movable_nodes, bool := @off, both,
+         "The user can move the nodes by dragging them").
+variable(node_moved, code*, both,
+         "Message called with the node after the user moved it").
+variable(graph_attributes, prolog, get,
+         "Graph attributes of the last ->lay_out").
+
 lay_out(F, GraphAttrs:prolog) :->
     "Place my graphviz_node and route my graphviz_edge members"::
+    send(F, slot, graph_attributes, GraphAttrs),
     send(F, transform, @nil),
+    get(F, engine, Engine),
+    lay_out(F, GraphAttrs, Engine, false).
+
+reroute(F) :->
+    "Route the edges again, keeping the nodes where they are"::
+    get(F, graph_attributes, GraphAttrs0),
+    (   is_list(GraphAttrs0)
+    ->  GraphAttrs1 = GraphAttrs0
+    ;   GraphAttrs1 = []
+    ),
+    (   memberchk(splines=_, GraphAttrs1)
+    ->  GraphAttrs = GraphAttrs1
+    ;   GraphAttrs = [splines=true|GraphAttrs1]
+    ),
+    lay_out(F, GraphAttrs, nop2, true).
+
+straight_edges(F, Node:graphviz_node) :->
+    "Draw the edges of Node as straight lines while it is moved"::
+    get(Node, edges, Edges),
+    send(Edges, for_all, message(F, straight_edge, @arg1)).
+
+straight_edge(F, E:graphviz_edge) :->
+    "Draw E as a straight line between the centres of its nodes"::
+    get(E, tail, TailName),
+    get(E, head, HeadName),
+    get(F, member, TailName, Tail),
+    get(F, member, HeadName, Head),
+    get(Tail?area, center, point(X0, Y0)),
+    get(Head?area, center, point(X1, Y1)),
+    XM is (X0+X1)/2, YM is (Y0+Y1)/2,
+    C1X is X0+(X1-X0)/3, C1Y is Y0+(Y1-Y0)/3,
+    C2X is X0+2*(X1-X0)/3, C2Y is Y0+2*(Y1-Y0)/3,
+    send(E, route, route([point(X0,Y0), point(C1X,C1Y), point(C2X,C2Y),
+                          point(X1,Y1)],
+                         none, none, point(XM,YM))).
+
+%   lay_out(+Figure, +GraphAttrs, +Engine, +Fixed)
+%
+%   Lay out the graph using Engine.  If Fixed is `true`, the nodes keep
+%   their places and only the edges are routed.
+
+lay_out(F, GraphAttrs, Engine, Fixed) :-
     get(F, graphicals, Chain),
     chain_list(Chain, Grs),
     include(instance_of(graphviz_node), Grs, Nodes),
     include(instance_of(graphviz_cluster), Grs, Clusters),
     include(instance_of(graphviz_edge), Grs, Edges),
     append(Clusters, Nodes, Parts),
-    layout_items(@nil, Parts, GItems),
+    layout_items(@nil, Fixed, Parts, GItems),
     maplist(layout_edge, Edges, GEdges),
-    get(F, engine, Engine),
     catch(graphviz_layout(graph(GraphAttrs, GItems, GEdges), Layout,
                           [engine(Engine)]),
           E, true),
@@ -655,8 +792,14 @@ lay_out(F, GraphAttrs:prolog) :->
         reverse(Outer2Inner, Inner2Outer),
         forall(member(C, Inner2Outer),  % outer clusters at the back
                send(C, hide)),
+        (   Fixed == true               % graphviz does not frame them
+        ->  forall(member(C, Clusters), send(C, frame_members))
+        ;   true
+        ),
         edge_label_background(F, _{}, LabelBG),
         maplist(route_edge(LabelBG), Edges, Routes)
+    ;   Fixed == true                   % keep the graph as it is
+    ->  print_message(warning, E)
     ;   send(F, clear, destroy),
         show_problem(F, Engine, E)
     ).
@@ -670,14 +813,14 @@ instance_of(Class, Obj) :-
 %   in Cluster (@nil: at the top).  The objects themselves are the
 %   identifiers of the nodes and clusters.
 
-layout_items(Cluster, Parts, Items) :-
+layout_items(Cluster, Fixed, Parts, Items) :-
     include(in_cluster(Cluster), Parts, Mine),
-    maplist(layout_item(Parts), Mine, Items).
+    maplist(layout_item(Fixed, Parts), Mine, Items).
 
 in_cluster(Cluster, Part) :-
     get(Part, cluster, Cluster).
 
-layout_item(Parts, C, cluster(C, Attrs, Items)) :-
+layout_item(Fixed, Parts, C, cluster(C, Attrs, Items)) :-
     send(C, instance_of, graphviz_cluster),
     !,
     get(C, graphviz_attributes, Attrs0),
@@ -687,10 +830,15 @@ layout_item(Parts, C, cluster(C, Attrs, Items)) :-
         Attrs = [label=size(LW,LH)|Attrs0]
     ;   Attrs = Attrs0
     ),
-    layout_items(C, Parts, Items).
-layout_item(_, N, node(N, size(W,H), Attrs)) :-
+    layout_items(C, Fixed, Parts, Items).
+layout_item(Fixed, _, N, node(N, size(W,H), Attrs)) :-
     get(N, size, size(W,H)),
-    get(N, graphviz_attributes, Attrs).
+    get(N, graphviz_attributes, Attrs0),
+    (   Fixed == true
+    ->  get(N?area, center, point(X, Y)),
+        Attrs = [pos=point(X,Y)|Attrs0]
+    ;   Attrs = Attrs0
+    ).
 
 layout_edge(E, edge(Tail, Head, Attrs)) :-
     get(E, device, Fig),
@@ -787,7 +935,88 @@ outline(N, Gr:graphical) :<-
     "The outline made by ->outline"::
     get(N, member, outline, Gr).
 
+%   In a figure with ->movable_nodes, dragging a node moves it.  A
+%   click without dragging remains a click.
+
+event(N, Ev:event) :->
+    "Move me if my figure allows for it"::
+    (   get(N, device, F),
+        send(F, instance_of, graphviz_figure),
+        get(F, movable_nodes, @on),
+        send(@graphviz_node_move_recogniser, event, Ev)
+    ->  true
+    ;   send_super(N, event, Ev)
+    ).
+
 :- pce_end_class(graphviz_node).
+
+:- pce_global(@graphviz_node_move_recogniser,
+              new(graphviz_move_gesture)).
+
+
+%   Dragging a graphviz_node.  The node only moves if the pointer moves
+%   further than `drag_distance`; otherwise releasing the button is a
+%   click.  While dragging, the edges of the node are straight lines.
+%   After the node was moved, graphviz routes the edges again.
+
+:- pce_begin_class(graphviz_move_gesture, gesture,
+                   "Move a graphviz_node or click it").
+
+variable(origin, point*,      get, "Centre of the node when pressed").
+variable(start,  point*,      get, "Pointer when pressed").
+variable(moved,  bool := @off, get, "The node was moved").
+
+class_variable(drag_distance, int, 4,
+               "Pixels to move before the node moves").
+
+initialise(G) :->
+    send_super(G, initialise, left, ''),
+    send(G, slot, moved, @off).
+
+initiate(G, Ev:event) :->
+    "Remember where the node and the pointer are"::
+    get(Ev, receiver, N),
+    get(Ev, position, N?device, P),
+    send(G, slot, start, P),
+    get(N?area, center, C),
+    send(G, slot, origin, C),
+    send(G, slot, moved, @off).
+
+drag(G, Ev:event) :->
+    "Move the node once the pointer moved far enough"::
+    get(Ev, receiver, N),
+    get(N, device, F),
+    get(Ev, position, F, point(X, Y)),
+    get(G, start, point(SX, SY)),
+    DX is X-SX,
+    DY is Y-SY,
+    (   get(G, moved, @off),
+        get(G, class_variable_value, drag_distance, Min),
+        abs(DX) =< Min,
+        abs(DY) =< Min
+    ->  true
+    ;   send(G, slot, moved, @on),
+        get(G, origin, point(OX, OY)),
+        send(N, center, point(OX+DX, OY+DY)),
+        send(F, straight_edges, N)
+    ).
+
+terminate(G, Ev:event) :->
+    "Route the edges after a move, else click"::
+    get(Ev, receiver, N),
+    get(N, device, F),
+    (   get(G, moved, @on)
+    ->  send(G, slot, moved, @off),
+        send(F, reroute),
+        (   get(F, node_moved, Msg),
+            Msg \== @nil
+        ->  send(Msg, forward, N)
+        ;   true
+        )
+    ;   send(N, dispatch_click)
+    ).
+
+:- pce_end_class(graphviz_move_gesture).
 
 
 %   A cluster is drawn by graphviz_figure ->lay_out as a frame with its
@@ -842,6 +1071,53 @@ frame(C, Area:area, LabelAt:prolog) :->
     ->  send(C, display, Label),
         send(Label, center, point(LX, LY))
     ;   true
+    ).
+
+%   After the nodes moved, graphviz does not tell where the clusters
+%   are.  A cluster is then framed around its members, with the margin
+%   graphviz uses and room for the label above them.
+
+frame_members(C) :->
+    "Frame the nodes and clusters in me"::
+    get(C, device, F),
+    get(F?graphicals, find_all,
+        and(or(message(@arg1, instance_of, graphviz_node),
+               message(@arg1, instance_of, graphviz_cluster)),
+            @arg1?cluster == C),
+        Chain),
+    chain_list(Chain, Members),
+    forall(( member(M, Members),
+             send(M, instance_of, graphviz_cluster)
+           ),
+           send(M, frame_members)),
+    (   Members \== []
+    ->  foldl(union_area, Members, none, bb(X0, Y0, X1, Y1)),
+        Margin = 8,
+        get(C, label, Label),
+        (   Label == @nil
+        ->  LH = 0
+        ;   get(Label, height, LH0),
+            LH is LH0+4
+        ),
+        X is X0-Margin,
+        Y is Y0-Margin-LH,
+        W is X1-X0+2*Margin,
+        H is Y1-Y0+2*Margin+LH,
+        LX is X+W/2,
+        LY is Y+Margin/2+LH/2,
+        send(C, frame, area(X, Y, W, H), point(LX, LY))
+    ;   true
+    ).
+
+union_area(Gr, BB0, BB) :-
+    get(Gr, area, area(X, Y, W, H)),
+    X1 is X+W,
+    Y1 is Y+H,
+    (   BB0 = bb(AX0, AY0, AX1, AY1)
+    ->  BX0 is min(AX0, X), BY0 is min(AY0, Y),
+        BX1 is max(AX1, X1), BY1 is max(AY1, Y1),
+        BB = bb(BX0, BY0, BX1, BY1)
+    ;   BB = bb(X, Y, X1, Y1)
     ).
 
 %   As a cluster drawn from xdot, I can be clicked on my label and on

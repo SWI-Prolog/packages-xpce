@@ -91,7 +91,14 @@ no rendering and no text layout.  Otherwise the graphviz program is run.
 %       identifies the node or cluster.  A node is a box of the given
 %       size.  Attributes is a list Name=Value of extra graphviz node
 %       attributes, e.g., `shape=ellipse` to make edges end at an ellipse
-%       that fits the box.  A cluster is a graphviz cluster holding
+%       that fits the box.  The attribute `pos=point(X,Y)` fixes the
+%       centre of the node at X,Y, in the same coordinates as the
+%       layout: such a node keeps this place and the layout is moved
+%       such that it does.  Only the engines `neato`, `fdp`, `sfdp`,
+%       `nop` and `nop2` respect it.  With `nop2`, all nodes must have
+%       a place and only the edges are routed.  The engines `nop`
+%       and `nop2` do not place clusters: the layout holds no
+%       cluster(...) places.  A cluster is a graphviz cluster holding
 %       Nodes, which may hold clusters in turn.  Its Attributes are
 %       graphviz graph attributes, e.g., `margin=8`.  The label of a
 %       cluster is given as `label=size(Width,Height)`.
@@ -123,7 +130,9 @@ no rendering and no text layout.  Otherwise the graphviz program is run.
 %   Options:
 %
 %     - engine(+Engine)
-%       Graphviz layout program to use.  Default is `dot`.
+%       Graphviz layout program to use.  Default is `dot`.  The engines
+%       `nop` and `nop2` keep the nodes where they are; using a process,
+%       they run `neato -n` and `neato -n2`.
 %     - directed(+Bool)
 %       If `false`, the graph is undirected.  Default is `true`.
 %     - backend(+Backend)
@@ -149,10 +158,76 @@ graphviz_layout(Graph, Layout, Options) :-
     findall(K-Id, sub_item(NItems, c(K, Id, _, _)), ClusterMap),
     option(backend(Backend0), Options, auto),
     backend(Backend0, Engine, Backend),
-    phrase(dot_graph(Directed, GAttrs, NItems, IdMap, Edges), Codes),
+    pos_unit(Engine, Unit),
+    phrase(dot_graph(Directed, GAttrs, NItems, IdMap, Edges, Unit), Codes),
     string_codes(Dot, Codes),
     raw_layout(Backend, Engine, Dot, Raw),
-    final_layout(Raw, IdMap, ClusterMap, Edges, Layout).
+    (   routing_only(Engine)            % no (valid) cluster frames
+    ->  NoClusters = []
+    ;   NoClusters = ClusterMap
+    ),
+    final_layout(Raw, IdMap, NoClusters, Edges, Layout0),
+    keep_fixed_nodes(IdMap, Layout0, Layout).
+
+%   routing_only(+Engine)
+%
+%   Engine only routes the edges.  It does not compute where the
+%   clusters are: the library leaves their bounding box uninitialised.
+
+routing_only(nop).
+routing_only(nop1).
+routing_only(nop2).
+
+%   pos_unit(+Engine, -PointsPerUnit)
+%
+%   Graphviz reads the position of a node in points if it only routes
+%   the edges (neato -n, the engines nop and nop2), and in inches
+%   otherwise.
+
+pos_unit(nop,  1) :- !.
+pos_unit(nop1, 1) :- !.
+pos_unit(nop2, 1) :- !.
+pos_unit(_,    72).
+
+%   keep_fixed_nodes(+IdMap, +Layout0, -Layout)
+%
+%   Graphviz moves the drawing such that its bounding box starts at
+%   0,0.  If nodes were given a place, move the layout back such that
+%   they are where they were given.
+
+keep_fixed_nodes(IdMap, Layout0, Layout) :-
+    (   member(_-node(Id, _, Attrs), IdMap),
+        memberchk(pos=point(X, Y), Attrs),
+        Layout0 = layout(_, Places, _),
+        memberchk(node(Id, point(LX, LY)), Places)
+    ->  DX is X-LX,
+        DY is Y-LY,
+        translate_layout(DX, DY, Layout0, Layout)
+    ;   Layout = Layout0
+    ).
+
+translate_layout(DX, DY, layout(Size, Places0, Routes0),
+                 layout(Size, Places, Routes)) :-
+    maplist(translate_place(DX, DY), Places0, Places),
+    maplist(translate_route(DX, DY), Routes0, Routes).
+
+translate_place(DX, DY, node(Id, P0), node(Id, P)) :-
+    translate_point(DX, DY, P0, P).
+translate_place(DX, DY, cluster(Id, area(X0,Y0,W,H), L0),
+                cluster(Id, area(X,Y,W,H), L)) :-
+    X is X0+DX,
+    Y is Y0+DY,
+    translate_point(DX, DY, L0, L).
+
+translate_route(DX, DY, edge(F, T, route(Ps0, S0, E0, L0)),
+                edge(F, T, route(Ps, S, E, L))) :-
+    maplist(translate_point(DX, DY), Ps0, Ps),
+    maplist(translate_point(DX, DY), [S0, E0, L0], [S, E, L]).
+
+translate_point(_, _, none, none) :- !.
+translate_point(DX, DY, point(X0, Y0), point(X, Y)) :-
+    X is X0+DX,
+    Y is Y0+DY.
 
 %   number_items(+Items, +N0-K0, -N-K, -NItems)
 %
@@ -268,39 +343,61 @@ raw_layout(process, Engine, Dot, Raw) :-
     graphviz_json(Engine, json0, text(Dot), JSON),
     json_raw(JSON, Raw).
 
+%   engine_program(+Engine, -Program, -Flags)
+%
+%   The engines nop and nop2 of the graphviz library are options of
+%   the program neato.
+
+engine_program(nop,  neato, ['-n']) :- !.
+engine_program(nop1, neato, ['-n1']) :- !.
+engine_program(nop2, neato, ['-n2']) :- !.
+engine_program(Engine, Engine, []).
+
 
                  /*******************************
                  *          WRITE DOT           *
                  *******************************/
 
-dot_graph(Directed, GAttrs, NItems, IdMap, Edges) -->
+dot_graph(Directed, GAttrs, NItems, IdMap, Edges, Unit) -->
     { graph_keyword(Directed, Keyword, Arrow) },
     Keyword, " {\n",
     "  graph [", dot_attrs(GAttrs), "];\n",
     "  node [shape=box fixedsize=true label=\"\"];\n",
-    dot_items(NItems),
+    dot_items(NItems, Unit),
     dot_edges(Edges, 0, Arrow, IdMap),
     "}\n".
 
 graph_keyword(true,  "digraph", " -> ").
 graph_keyword(false, "graph",   " -- ").
 
-dot_items([]) --> [].
-dot_items([H|T]) -->
-    dot_item(H),
-    dot_items(T).
+dot_items([], _) --> [].
+dot_items([H|T], Unit) -->
+    dot_item(H, Unit),
+    dot_items(T, Unit).
 
-dot_item(n(N, _Id, size(W,H), Attrs)) -->
+dot_item(n(N, _Id, size(W,H), Attrs0), Unit) -->
     { WI is max(0.01, W/72.0),
-      HI is max(0.01, H/72.0)
+      HI is max(0.01, H/72.0),
+      pos_attr(Attrs0, Unit, Attrs)
     },
     "  n", number(N), " [",
     dot_attrs([width=WI, height=HI|Attrs]), "];\n".
-dot_item(c(K, _Id, Attrs, NItems)) -->
+dot_item(c(K, _Id, Attrs, NItems), Unit) -->
     "  subgraph cluster_", number(K), " {\n",
     "  graph [", dot_attrs(Attrs), "];\n",
-    dot_items(NItems),
+    dot_items(NItems, Unit),
     "  }\n".
+
+%   A position given as point(X,Y) in screen orientation becomes a
+%   fixed (!) graphviz position, with Y pointing up.
+
+pos_attr(Attrs0, Unit, [pos=Pos|Attrs]) :-
+    selectchk(pos=point(X, Y), Attrs0, Attrs),
+    !,
+    GX is X/Unit,
+    GY is -Y/Unit,
+    format(atom(Pos), '~4f,~4f!', [GX, GY]).
+pos_attr(Attrs, _, Attrs).
 
 dot_edges([], _, _, _) --> [].
 dot_edges([edge(From, To, Attrs)|T], I, Arrow, IdMap) -->
@@ -520,7 +617,8 @@ string_number(String, Number) :-
 graphviz_json(Engine, Format, Input, JSON) :-
     must_be(oneof([json,json0]), Format),
     atom_concat('-T', Format, Flag),
-    run_dot(Input, Engine, Flag, JSON0, E, Status, Message0),
+    engine_program(Engine, Program, Flags),
+    run_dot(Input, Program, [Flag|Flags], JSON0, E, Status, Message0),
     split_string(Message0, "", " \t\n", [Message]),
     (   Status == exit(0),
         var(E)
@@ -532,18 +630,19 @@ graphviz_json(Engine, Format, Input, JSON) :-
     ;   throw(error(graphviz(Engine, Status, Message), _))
     ).
 
-%   run_dot(+Input, +Engine, +Flag, -JSON, -Error, -Status, -Message)
+%   run_dot(+Input, +Engine, +Flags, -JSON, -Error, -Status, -Message)
 %
 %   Run Engine on Input.  Error is unbound if we could read its JSON
 %   output and Message is what it wrote to its standard error.  Without
 %   threads we cannot feed dot and read its output and errors at the
 %   same time, so the input and the errors go through temporary files.
 
-run_dot(Input, Engine, Flag, JSON, E, Status, Message) :-
+run_dot(Input, Engine, Flags, JSON, E, Status, Message) :-
     current_prolog_flag(threads, true),
     !,
     dot_input(Input, Args, StdIn, Feed),
-    process_create(path(Engine), [Flag|Args],
+    append(Flags, Args, AllArgs),
+    process_create(path(Engine), AllArgs,
                    [ stdin(StdIn),
                      stdout(pipe(Out)),
                      stderr(pipe(Err)),
@@ -564,13 +663,14 @@ run_dot(Input, Engine, Flag, JSON, E, Status, Message) :-
     ),
     message_queue_destroy(Queue),
     process_wait(PID, Status).
-run_dot(Input, Engine, Flag, JSON, E, Status, Message) :-
+run_dot(Input, Engine, Flags, JSON, E, Status, Message) :-
     setup_call_cleanup(
         ( dot_file(Input, Path, Tmp),
           tmp_file_stream(text, ErrFile, ErrStream)
         ),
-        ( call_cleanup(
-              process_create(path(Engine), [Flag, Path],
+        ( append(Flags, [Path], AllArgs),
+          call_cleanup(
+              process_create(path(Engine), AllArgs,
                              [ stdin(null),
                                stdout(pipe(Out)),
                                stderr(stream(ErrStream)),

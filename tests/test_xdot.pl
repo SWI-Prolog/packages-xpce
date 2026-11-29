@@ -106,6 +106,38 @@ test(transparent_labels, fail) :-
         ),
         send(CV, value, Old)).
 
+%   Hovering the label of an edge highlights the edge and its nodes as
+%   hovering a node does; moving off the label restores them.
+
+test(hover_label, [ [A1, B1, Line1, A2, Line2] ==
+                    [red, red, red, Orig, OrigLine]
+                  ]) :-
+    graph("digraph { a -> b [label=\"10×\"] }", W, E),
+    get(W, xdot, X),
+    shape_colour(X, a, Orig),
+    line_colour(E, OrigLine),
+    label(E, T),
+    get(T, display_position, point(TX, TY)),
+    get(T, size, size(TW, TH)),
+    CX is TX + TW//2, CY is TY + TH//2,
+    ignore(send(event(loc_move, W, CX, CY), post, E)),
+    shape_colour(X, a, A1),
+    shape_colour(X, b, B1),
+    line_colour(E, Line1),
+    ignore(send(event(loc_move, W, 0, 0), post, E)),
+    shape_colour(X, a, A2),
+    line_colour(E, Line2),
+    free(W).
+
+shape_colour(X, Node, Colour) :-
+    get(X, member, Node, N),
+    get(N?graphicals, find, not(message(@arg1, instance_of, text)), S),
+    get(S?colour, name, Colour).
+
+line_colour(E, Colour) :-
+    get(E?graphicals, find, message(@arg1, instance_of, bezier_curve), C),
+    get(C?colour, name, Colour).
+
 :- end_tests(xdot_labels).
 
 has_dot :-

@@ -57,6 +57,7 @@
 :- use_module(library(tabbed_window), []).
 :- use_module(library(xdot), []).
 :- use_module(library(focus_graph), [focus_graph/5]).
+:- use_module(library(graphviz_graph), [graphviz_graph_display/2]).
 :- use_module(library(pce_filter_item), []).
 :- use_module(library(plot/hierarchy_chart),
               [hierarchy_from_term/2, format_value/3]).
@@ -1351,16 +1352,9 @@ render(W, Data:prolog) :->
     send(W, slot, ids, Ids),
     graph_colours(W, Colours),
     get(W, xdot, X),
-    (   send(X, instance_of, graphviz_figure)
-    ->  graph_graphicals(X, Tool, Data.predicate, Total, Colours, MaxWidth,
-                         Ids, Edges)
-    ;   phrase(dot_graph(Tool, Data.predicate, Total, Colours, MaxWidth,
-                         Ids, Edges),
-               Codes),
-        string_codes(Dot, Codes),
-        debug(profile(graph), '~s', [Dot]),
-        send(X, load, Dot)              % explains itself if dot fails
-    ),
+    graph_term(Tool, Data.predicate, Total, Colours, MaxWidth, Ids, Edges,
+               Graph),
+    graphviz_graph_display(X, Graph),   % explains itself if dot fails
     send(W, star),
     send(W, fit).
 
@@ -2203,114 +2197,33 @@ graph_preds(Pred, Edges, [Pred|Preds]) :-
             Preds0),
     list_to_set(Preds0, Preds).
 
-%!  dot_graph(+Tool, +Pred, +Total, +Colours, +MaxWidth, +Ids, +Edges)//
+%!  graph_term(+Tool, +Pred, +Total, +Colours, +MaxWidth, +Ids, +Edges,
+%!             -Graph) is det.
 %
-%   The call graph in the dot language.  MaxWidth is the width of an
-%   edge along which all of the time flows.
+%   Graph describes the call graph for graphviz_graph_display/2.
+%   MaxWidth is the width of an edge along which all of the time flows.
 
-dot_graph(Tool, Pred, Total, colours(FG), MaxWidth, Ids, Edges) -->
-    "digraph calls {\n",
-    "  graph [rankdir=TB nodesep=0.25 ranksep=0.45];\n",
-    "  node [shape=box style=filled fontname=\"Helvetica\" \c
-     fontsize=10 fontcolor=\"black\" color=\"#606060\"];\n",
-    "  edge [fontname=\"Helvetica\" fontsize=9 arrowsize=0.7 ",
-    "color=", dot_string(FG), " fontcolor=", dot_string(FG), "];\n",
-    dot_nodes(Ids, Tool, Pred, Total),
-    dot_edges(Edges, Tool, Total, MaxWidth, Ids),
-    "}\n".
-
-%!  graph_graphicals(+Figure, +Tool, +Pred, +Total, +Colours, +MaxWidth,
-%!                   +Ids, +Edges) is det.
-%
-%   The call graph as XPCE graphicals in Figure, a graphviz_figure.
-%   The nodes and edges are described by the same attributes as for
-%   dot_graph//7, with the same defaults, but they are drawn here.
-%   Graphviz only places them.
-
-graph_graphicals(X, Tool, Pred, Total, colours(FG), MaxWidth, Ids, Edges) :-
-    send(X, clear, destroy),
-    forall(member(Id-P, Ids),
-           ( node_attrs(Tool, P, Pred, Total, Attrs),
-             node_graphical(Id, Attrs, Node),
-             send(X, display, Node)
-           )),
-    forall(member(Edge, Edges),
-           ( Edge = edge(From, To, _, _),
-             memberchk(FromId-From, Ids),
-             memberchk(ToId-To, Ids),
-             edge_attrs(Tool, Edge, Total, MaxWidth, Attrs),
-             edge_graphical(FromId, ToId, Attrs, FG, GE),
-             send(X, display, GE)
-           )),
-    send(X, lay_out, [rankdir='TB', nodesep=0.25, ranksep=0.45]).
-
-%   A box around the label, with the margins graphviz gives a box: 8
-%   points to the sides and 4 above and below.
-
-node_graphical(Id, Attrs, Node) :-
-    new(Node, graphviz_node(Id)),
-    option(label(Label), Attrs),
-    option(fontcolor(FontColour), Attrs, black),
-    option(color(PenColour), Attrs, '#606060'),
-    option(penwidth(Pen), Attrs, 1),
-    option(style(Style), Attrs, filled),
-    (   option(fontname(Face), Attrs),
-        sub_atom(Face, _, _, _, 'Bold')
-    ->  Font = bold
-    ;   Font = normal
-    ),
-    new(T, text(Label, center, Font)),
-    send(T, colour, FontColour),
-    get(T, size, size(TW, TH)),
-    BW is TW+16,
-    BH is TH+8,
-    new(B, box(BW, BH)),
-    send(B, pen, Pen),
-    send(B, colour, PenColour),
-    (   sub_atom(Style, _, _, _, rounded)
-    ->  send(B, radius, 6)
-    ;   true
-    ),
-    (   sub_atom(Style, _, _, _, dashed)
-    ->  send(B, texture, dashed)
-    ;   true
-    ),
-    (   option(fillcolor(Fill), Attrs)
-    ->  send(B, fill, Fill)
-    ;   true
-    ),
-    send(Node, display, B),
-    send(Node, display, T),
-    send(T, center, B?center),
-    graphical_tooltip(Node, Attrs).
-
-edge_graphical(FromId, ToId, Attrs, FG, Edge) :-
-    option(label(Label), Attrs),
-    option(color(Colour), Attrs, FG),
-    option(penwidth(Pen), Attrs, 1),
-    new(T, text(Label, center, small)),
-    send(T, colour, FG),
-    new(Edge, graphviz_edge(FromId, ToId, T,
-                            [arrowsize=0.7, penwidth=Pen])),
-    send(Edge, line_width, Pen),
-    send(Edge, line_colour, Colour),
-    (   option(style(dashed), Attrs)
-    ->  send(Edge, line_texture, dashed)
-    ;   true
-    ),
-    graphical_tooltip(Edge, Attrs).
-
-graphical_tooltip(Gr, Attrs) :-
-    (   option(tooltip(Tip), Attrs)
-    ->  send(Gr, help_message, tag, string('%s', Tip))
-    ;   true
-    ).
-
-dot_nodes([], _, _, _) --> [].
-dot_nodes([Id-P|T], Tool, Pred, Total) -->
-    { node_attrs(Tool, P, Pred, Total, Attrs) },
-    "  ", atom(Id), " [", dot_attrs(Attrs), "];\n",
-    dot_nodes(T, Tool, Pred, Total).
+graph_term(Tool, Pred, Total, colours(FG), MaxWidth, Ids, Edges,
+           graph(Options, Nodes, GEdges)) :-
+    Options = [ graph([rankdir='TB', nodesep=0.25, ranksep=0.45]),
+                node([ shape=box, style=filled, fontname='Helvetica',
+                       fontsize=10, fontcolor=black, color='#606060'
+                     ]),
+                edge([ fontname='Helvetica', fontsize=9, arrowsize=0.7,
+                       color=FG, fontcolor=FG
+                     ])
+              ],
+    findall(node(Id, Attrs),
+            ( member(Id-P, Ids),
+              node_attrs(Tool, P, Pred, Total, Attrs)
+            ), Nodes),
+    findall(edge(FromId, ToId, Attrs),
+            ( member(Edge, Edges),
+              Edge = edge(From, To, _, _),
+              memberchk(FromId-From, Ids),
+              memberchk(ToId-To, Ids),
+              edge_attrs(Tool, Edge, Total, MaxWidth, Attrs)
+            ), GEdges).
 
 node_attrs(_Tool, more(Dir, P, N), _Pred, _Total, Attrs) :-
     !,
@@ -2412,16 +2325,6 @@ heat_colour(Ticks, Total, Colour) :-
     B is round(215 - F*165),
     format(atom(Colour), '#ff~|~`0t~16r~2+~|~`0t~16r~2+', [G, B]).
 
-dot_edges([], _, _, _, _) --> [].
-dot_edges([Edge|T], Tool, Total, MaxWidth, Ids) -->
-    { Edge = edge(From, To, _, _),
-      memberchk(FromId-From, Ids),
-      memberchk(ToId-To, Ids),
-      edge_attrs(Tool, Edge, Total, MaxWidth, Attrs)
-    },
-    "  ", atom(FromId), " -> ", atom(ToId), " [", dot_attrs(Attrs), "];\n",
-    dot_edges(T, Tool, Total, MaxWidth, Ids).
-
 %   An edge is labelled with the number of calls only.  The time of a
 %   call into a cycle does not add up to anything that reads well: the
 %   time of a call at an outer level includes that of the calls further
@@ -2478,35 +2381,6 @@ edge_tooltip(Tool, From, To, Ticks, Calls, Tooltip) :-
     format(string(Tooltip), '~w → ~w\nCalls: ~D, ~w: ~w',
            [FromName, ToName, Calls, Word, Time]).
 
-dot_attrs([]) --> [].
-dot_attrs([Name=Value|T]) -->
-    atom(Name), "=", dot_value(Value),
-    (   { T == [] }
-    ->  []
-    ;   " ",
-        dot_attrs(T)
-    ).
-
-dot_value(Value) -->
-    { number(Value) },
-    !,
-    number(Value).
-dot_value(Value) -->
-    dot_string(Value).
-
-dot_string(Text) -->
-    { atom_codes(Text, Codes) },
-    "\"", dot_chars(Codes), "\"".
-
-dot_chars([]) --> [].
-dot_chars([H|T]) -->
-    dot_char(H),
-    dot_chars(T).
-
-dot_char(0'")  --> !, "\\\"".
-dot_char(0'\\) --> !, "\\\\".
-dot_char(0'\n) --> !, "\\n".
-dot_char(C)    --> [C].
 
 
 :- pce_begin_class(prof_node_text, text,
