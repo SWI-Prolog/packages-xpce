@@ -64,6 +64,7 @@
 :- use_module(find_file).
 :- use_module(xdot, []).
 :- use_module(graphviz_graph, [graphviz_graph_display/2]).
+:- use_module(swi/pce_call_graph, [call_graph_model/3]).
 :- autoload(library(apply), [foldl/4, maplist/3, exclude/3]).
 :- pce_global(@finder, new(finder)).
 :- autoload(library(readutil), [read_file_to_string/3]).
@@ -258,8 +259,18 @@ workspace(F, Which:name, Create:[bool], Expose:bool, WS:window) :<-
     ).
 
 workspace_term(dependencies, xref_depgraph).
+workspace_term(structure,    xref_structure).
 workspace_term(file_details, prolog_file_info).
 workspace_term(header,    xref_view).
+
+%   workspace_icon(?Which, ?File)
+%
+%   The icon of the tab of a workspace.
+
+workspace_icon(dependencies, 'ide/xref/dependencies.svg').
+workspace_icon(structure,    'ide/xref/call_graph.svg').
+workspace_icon(file_details, 'ide/xref/file_details.svg').
+workspace_icon(header,       'ide/xref/header.svg').
 
 browser(F, Which:name, Browser:browser) :<-
     "Find named browser"::
@@ -342,6 +353,11 @@ add_module_headers(F, Files:chain) :->
     ;   true
     ).
 
+file_structure(F, File:name, View:[{structure,overview,sccs}]) :->
+    "Show the call graph of File"::
+    get(F, workspace, structure, @on, @on, Window),
+    send(Window, file, File, View).
+
 file_details(F, File:name) :->
     "Show the details of File"::
     get(F, workspace, file_details, @on, @on, Window),
@@ -420,7 +436,12 @@ tabbed(F, Which, Tabs) :-
 new_tab(_W, Window:window, Label:[name], Tab:tab) :<-
     "Create a tab that can be closed"::
     new(Tab, window_tab(Window, Label)),
-    send(Tab, closable, @on).
+    send(Tab, closable, @on),
+    (   get(Window, name, Which),
+        workspace_icon(Which, File)
+    ->  send(Tab, icon, image(File))
+    ;   true
+    ).
 
 drop(W, Obj:object) :->
     "Show a file's details or a directory's dependencies"::
@@ -506,6 +527,8 @@ initialise(W) :->
     send_list(NP, append,
               [ menu_item(edit, message(W, edit, @arg1)),
                 menu_item(details, message(W, details, @arg1)),
+                menu_item(show_file_call_graph_summary,
+                          message(W, call_graph_summary, @arg1)),
                 gap,
                 menu_item(show_exports,
                           message(W, show_import_exports, @arg1, export)),
@@ -515,6 +538,7 @@ initialise(W) :->
                 menu_item(hide, message(W, hide, @arg1))
               ]),
     send(W, popup, new(P, popup)),
+    get(W, export_popup, Export),
     engines(Engines),
     new(Layout, popup(layout, message(W, engine, @arg1))),
     send(Layout, show_current, @on),
@@ -529,7 +553,7 @@ initialise(W) :->
                 gap,
                 menu_item(clear, message(W, clear_graph)),
                 gap,
-                menu_item(export_as, message(W, export_as))
+                Export
               ]).
 
 update(W) :->
@@ -742,6 +766,12 @@ edit(W, Node:xdot_node) :->
     get(W, node_file, Node, File),
     auto_call(edit(file(File))).
 
+call_graph_summary(W, Node:xdot_node) :->
+    "Show the call graph summary of the file of Node"::
+    get(W, node_file, Node, File),
+    xref_tool(W, Tool),
+    send(Tool, file_structure, File, overview).
+
 details(W, Node:xdot_node) :->
     "Show the details of the file of Node"::
     get(W, node_file, Node, File),
@@ -758,23 +788,6 @@ fill_edge_popup(W, Popup:popup, Edge:xdot_edge) :->
     export_link(Exporter, Importer, Callables),
     send(Popup, clear),
     fill_callables_popup(Popup, Exporter, Importer, Callables).
-
-export_as(W) :->
-    "Save the graph as PDF or SVG"::
-    get(@finder, file, save,
-        chain(tuple('PDF', pdf), tuple('SVG', svg)),
-        @default, FileName),
-    send(W, export, FileName).
-
-export(W, FileName:name) :->
-    "Save the graph to FileName, as PDF or SVG by its extension"::
-    file_name_extension(_, Ext0, FileName),
-    downcase_atom(Ext0, Ext),
-    (   Ext == svg
-    ->  send(W, svg, file(FileName))
-    ;   send(W, pdf, file(FileName))
-    ),
-    send(W, report, status, 'Saved graph to %s', FileName).
 
 :- pce_group(dragdrop).
 
@@ -807,6 +820,78 @@ preview_drop(G, Obj:object*, _Pos:point) :->
     ).
 
 :- pce_end_class(xref_depgraph).
+
+
+/* The structure workspace shows the predicates of a file and the calls
+between them, using library(swi/pce_call_graph).  A file with many
+predicates is shown as an overview: a predicate that can only be
+reached through another is part of its group.
+*/
+
+:- pce_begin_class(xref_structure, call_graph_window,
+                   "Workspace showing the internal structure of a file").
+
+variable(file, name*, get, "File shown").
+
+class_variable(overview_above, int, 40,
+               "Files with more predicates are shown as an overview").
+
+initialise(W) :->
+    send_super(W, initialise),
+    send(W, slot, file, @nil).
+
+update(W) :->
+    "Show the structure of the file again"::
+    (   get(W, file, File),
+        File \== @nil
+    ->  send(W, file, File)
+    ;   true
+    ).
+
+file(W, File:name, View0:[{structure,overview,sccs}]) :->
+    "Show the call graph of File; by default the summary of a big file"::
+    send(W, slot, file, File),
+    call_graph_model([files(File)], [auto_table(false)], Model),
+    send(W, model, Model),
+    length(Model.vertices, N),
+    get(W, class_variable_value, overview_above, Max),
+    (   View0 \== @default
+    ->  View = View0
+    ;   N > Max
+    ->  View = overview
+    ;   View = structure
+    ),
+    send(W, show, View),
+    file_base_name(File, Base),
+    send(W, report, status, '%s: %d predicates', Base, N).
+
+show(W, Show:prolog) :->
+    "Show a view and tell the file and view on my tab"::
+    send_super(W, show, Show),
+    (   get(W, file, File),
+        File \== @nil,
+        get(W, container, window_tab, Tab)
+    ->  file_base_name(File, Base),
+        view_text(Show, Text),
+        format(atom(Label), '~w: ~w', [Base, Text]),
+        send(Tab, label, Label)
+    ;   true
+    ).
+
+view_text(structure, 'call graph') :- !.
+view_text(overview,  summary) :- !.
+view_text(sccs,      recursion) :- !.
+view_text(focus(_:PI), Text) :- !,
+    format(atom(Text), '~q', [PI]).
+view_text(_, 'call graph').
+
+drop(W, Obj:object) :->
+    "Show the structure of a dropped file"::
+    send(Obj, instance_of, xref_file_text),
+    get(Obj, path, File),
+    send(W, file, File).
+
+:- pce_end_class(xref_structure).
 
 %!  callables_popup(+ExportFile, +ImportFile, +Callables, -Popup) is det.
 %!  fill_callables_popup(+Popup, +ExportFile, +ImportFile, +Callables) is det.
@@ -1706,6 +1791,7 @@ popup(_, Popup:popup) :<-
     send_list(Popup, append,
               [ menu_item(edit, message(@arg1, edit)),
                 menu_item(details, message(@arg1, details)),
+                menu_item(show_file_call_graph, message(@arg1, structure)),
                 gap,
                 menu_item(generate_module_header, message(@arg1, header),
                           condition := message(@arg1, non_module_file)),
@@ -1751,6 +1837,12 @@ run_default_action(T) :->
 edit(T) :->
     get(T, path, Path),
     auto_call(edit(file(Path))).
+
+structure(T) :->
+    "Show the internal structure of my file"::
+    get(T, path, Path),
+    xref_tool(T, Tool),
+    send(Tool, file_structure, Path).
 
 details(T) :->
     "Show the details of my file"::

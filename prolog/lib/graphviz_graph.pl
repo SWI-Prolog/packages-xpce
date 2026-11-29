@@ -270,6 +270,8 @@ node_graphical(Id, Attrs, Node) :-
 
 outline_shape(ellipse, ellipse) :- !.
 outline_shape(oval,    ellipse) :- !.
+outline_shape(tab,     tab) :- !.
+outline_shape(folder,  folder) :- !.
 outline_shape(_,       box).
 
 style(Style, Element) :-

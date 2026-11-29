@@ -1352,6 +1352,50 @@ scale_to_fit(W, F:xdot) :->
     ;   true
     ).
 
+:- pce_group(export).
+
+export_popup(W, P:popup) :<-
+    "New popup \"Export as\" with the formats as items"::
+    new(P, popup(export_as, message(W, export_as, @arg1))),
+    forall(export_format(Format, Label),
+           send(P, append, menu_item(Format, @default, Label))).
+
+export_as(W, Format:{pdf,svg}) :->
+    "Ask for a file and save the graph to it as Format"::
+    export_format(Format, Label),
+    get(@finder, file, save, tuple(Label, Format), @default, File0),
+    export_file_name(File0, Format, File),
+    send(W, export, File, Format).
+
+export(W, FileName:name, Format:[{pdf,svg}]) :->
+    "Save the graph as Format, by default from the extension"::
+    (   Format == @default
+    ->  file_name_extension(_, Ext0, FileName),
+        downcase_atom(Ext0, Ext),
+        (   export_format(Ext, _)
+        ->  TheFormat = Ext
+        ;   TheFormat = pdf
+        )
+    ;   TheFormat = Format
+    ),
+    send(W, TheFormat, file(FileName)),
+    send(W, report, status, 'Saved graph to %s', FileName).
+
+export_format(pdf, 'PDF').
+export_format(svg, 'SVG').
+
+%   export_file_name(+File0, +Format, -File)
+%
+%   File is File0 with the extension of Format added, unless it has it.
+
+export_file_name(File0, Format, File) :-
+    file_name_extension(_, Ext0, File0),
+    downcase_atom(Ext0, Ext),
+    (   Ext == Format
+    ->  File = File0
+    ;   file_name_extension(File0, Format, File)
+    ).
+
 :- pce_end_class(xdot_window).
 
 

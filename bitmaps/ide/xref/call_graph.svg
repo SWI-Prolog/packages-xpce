@@ -1,0 +1,10 @@
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <!-- call graph: a predicate calling two others -->
+  <rect x="1.5" y="9" width="7" height="6" rx="1.5" fill="#fde68a" stroke="#334155" stroke-width="1.1"/>
+  <rect x="15.5" y="2.5" width="7" height="6" rx="1.5" fill="#fed7aa" stroke="#334155" stroke-width="1.1"/>
+  <rect x="15.5" y="15.5" width="7" height="6" rx="1.5" fill="#fed7aa" stroke="#334155" stroke-width="1.1"/>
+  <path d="M8.5 11 Q11.5 5.5 13.6 5.5" fill="none" stroke="#4f46e5" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M8.5 13 Q11.5 18.5 13.6 18.5" fill="none" stroke="#4f46e5" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M15.5 5.5 L13 3.6 L13 7.4 Z" fill="#4f46e5"/>
+  <path d="M15.5 18.5 L13 16.6 L13 20.4 Z" fill="#4f46e5"/>
+</svg>

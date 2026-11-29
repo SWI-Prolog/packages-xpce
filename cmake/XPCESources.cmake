@@ -138,7 +138,8 @@ set(XPCE_DATA_DIRS
     prolog/demo
 
     bitmaps bitmaps/16x16 bitmaps/32x32 bitmaps/tool
-    bitmaps/ide/threads bitmaps/ide/tools bitmaps/ide/lsp bitmaps/logo
+    bitmaps/ide/threads bitmaps/ide/tools bitmaps/ide/lsp bitmaps/ide/xref
+    bitmaps/logo
 
     appl-help
 
@@ -248,7 +249,7 @@ set(XPCE_DATA_prolog_lib_plot axis.pl barchart.pl demo.pl hierarchy_chart.pl
 set(XPCE_DATA_prolog_lib_swi pce_debug_monitor.pl)
 if(MULTI_THREADED)
 list(APPEND XPCE_DATA_prolog_lib_swi thread_monitor.pl pce_profile.pl
-     pce_memory.pl pce_idg_viewer.pl pce_sdg_viewer.pl)
+     pce_memory.pl pce_idg_viewer.pl pce_sdg_viewer.pl pce_call_graph.pl)
 endif()
 
 set(XPCE_DATA_prolog_lib_trace browse.pl browse_xref.pl clause.pl
@@ -341,6 +342,9 @@ set(XPCE_DATA_bitmaps_tool
 
 set(XPCE_DATA_bitmaps_logo
     New_Unicode_logo.svg)
+
+set(XPCE_DATA_bitmaps_ide_xref
+    dependencies.svg call_graph.svg file_details.svg header.svg)
 
 set(XPCE_DATA_bitmaps_ide_threads
     thread-exception.svg thread-false.svg thread-running.svg

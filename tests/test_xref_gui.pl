@@ -254,6 +254,14 @@ test(depgraph_export, [condition(has_dot), Svg == true]) :-
     free(G),
     remove_dep_files(Dir, A, B).
 
+test(depgraph_export_menu, Formats == [pdf, svg]) :-
+    depgraph(G),
+    get(G, popup, P),
+    get(P, member, export_as, MI),
+    get(MI?popup?members, map, @arg1?value, Chain),
+    chain_list(Chain, Formats),
+    free(G).
+
 test(callables_popup, Items == 2) :-
     dep_files(Dir, A, B),
     pce_xref_gui:export_link(A, B, Callables),
@@ -330,6 +338,60 @@ file_at(G, File, point(X, Y)) :-
     get(Node?area, center, point(NX, NY)),
     abs(NX-X) =< 1,
     abs(NY-Y) =< 1.
+
+test(structure, [condition(has_dot), [Shown, File] == [structure, File]]) :-
+    module_property(test_xref_gui, file(File)),
+    new(T, xref_tool),
+    send(T, file_structure, File),
+    pce_xref_gui:tabbed(T, workspaces, Tabs),
+    get(Tabs, member, structure, W),
+    get(W, shown, Shown),
+    get(W, file, File),
+    free(T).
+
+test(structure_tab, [condition(has_dot),
+                     Labels == ['test_xref_gui.pl: call graph',
+                                'test_xref_gui.pl: summary']]) :-
+    module_property(test_xref_gui, file(File)),
+    new(T, xref_tool),
+    send(T, file_structure, File, structure),
+    pce_xref_gui:tabbed(T, workspaces, Tabs),
+    get(Tabs, member, structure, W),
+    get(W, container, tab, Tab),
+    get(Tab, label, L1),
+    send(W, show, overview),
+    get(Tab, label, L2),
+    Labels = [L1, L2],
+    free(T).
+test(tab_icons, Icons == [true, true]) :-
+    module_property(test_xref_gui, file(File)),
+    new(T, xref_tool),
+    send(T, file_details, File),
+    pce_xref_gui:tabbed(T, workspaces, Tabs),
+    findall(I,
+            ( member(Which, [dependencies, file_details]),
+              get(Tabs, member, Which, W),
+              get(W, container, tab, Tab),
+              (   get(Tab, icon, Img), Img \== @nil
+              ->  I = true
+              ;   I = false
+              )
+            ), Icons),
+    free(T).
+test(depgraph_summary, [condition(has_dot), Shown == overview]) :-
+    module_property(test_xref_gui, file(File)),
+    new(T, xref_tool),
+    pce_xref_gui:tabbed(T, workspaces, WTabs),
+    get(WTabs, member, dependencies, G),
+    send(G, slot, engine, dot),
+    send(G, add_files, [File], always),
+    get(G, ids, Ids),
+    memberchk(Id-File, Ids),
+    get(G?xdot, member, Id, Node),
+    send(G, call_graph_summary, Node),
+    get(WTabs, member, structure, W),
+    get(W, shown, Shown),
+    free(T).
 
 has_dot :-
     absolute_file_name(path(dot), _, [access(execute), file_errors(fail)]).

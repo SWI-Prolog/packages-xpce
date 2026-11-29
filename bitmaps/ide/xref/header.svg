@@ -1,0 +1,8 @@
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <!-- module header: a document with a highlighted top part -->
+  <path d="M3.5 1.5 h12 l4.5 4.5 v16.5 h-16.5 z" fill="#ffffff" stroke="#334155" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M4.1 2.1 h11.2 v4.5 h4.1 v3.4 h-15.3 z" fill="#bbf7d0"/>
+  <path d="M15.5 1.5 v4.5 h4.5" fill="none" stroke="#334155" stroke-width="1" stroke-linejoin="round"/>
+  <path d="M6 5 h6 M6 8 h9" stroke="#15803d" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M6 13 h10 M6 16 h7 M6 19 h9" stroke="#94a3b8" stroke-width="1.1" stroke-linecap="round"/>
+</svg>
