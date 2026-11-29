@@ -56,6 +56,7 @@
 :- use_module(library(prolog_predicate)).
 :- use_module(library(tabbed_window), []).
 :- use_module(library(xdot), []).
+:- use_module(library(focus_graph), [focus_graph/5]).
 :- use_module(library(pce_filter_item), []).
 :- use_module(library(plot/hierarchy_chart),
               [hierarchy_from_term/2, format_value/3]).
@@ -1879,27 +1880,39 @@ byte(V, B) :-
 %
 %       limits(CallerDepth, CalleeDepth, PruneAbove, MaxRelatives, MaxNodes)
 %
-%   The direct callers and callees of Data are there as far as
-%   pred_edges/5 keeps them.  From those it walks CallerDepth-1 levels
-%   up and CalleeDepth-1 levels down, while the graph has fewer than
-%   MaxNodes nodes.  A call is there once, as found first.
+%   The graph is selected by focus_graph/5 (see library(focus_graph)),
+%   using the time spent in the calls as weight.  A call is there once,
+%   as found first.
 
 call_graph(Tool, Data, Limits, Edges) :-
-    Limits = limits(CallerDepth, CalleeDepth, _, _, _),
     Pred = Data.predicate,
-    pred_edges(callers, Tool, Pred, Data, Limits, Callers),
-    pred_edges(callees, Tool, Pred, Data, Limits, Callees),
-    edge_ends(callers, Callers, Up),
-    edge_ends(callees, Callees, Down),
-    append([[Pred], Up, Down], Seen0),
-    list_to_set(Seen0, Seen),
-    append(Callers, Callees, Direct),
-    MoreUp is CallerDepth-1,
-    MoreDown is CalleeDepth-1,
-    walk(MoreUp-Up, MoreDown-Down, Tool, Limits, Seen, Direct, Edges1),
-    unique_edges(Edges1, Edges2),
-    graph_preds(Pred, Edges2, Preds),
-    foldl(recursion_edge(Tool, Data), Preds, Edges, Edges2).
+    focus_graph(prof_relatives(Tool, Data), Pred, Limits, _, Edges1),
+    graph_preds(Pred, Edges1, Preds),
+    foldl(recursion_edge(Tool, Data), Preds, Edges, Edges1).
+
+%   prof_relatives(+Tool, +Data, +Dir, +Pred, -Related)
+%
+%   The callers (up) or callees (down) of Pred for focus_graph/5,
+%   weighted by the time spent in the calls and merged over the cycles
+%   by merged_relatives/5.  Data is the node of the predicate in the
+%   middle of the graph.  Recursion is added by call_graph/4.
+
+:- public prof_relatives/5.
+
+prof_relatives(Tool, Data, Dir, Pred, Related) :-
+    rel_dir(Dir, Key),
+    pred_data(Tool, Data, Pred, PData),
+    get(Tool, components, Components),
+    get(Tool, measure, Measure),
+    merged_relatives(Measure, Pred, PData.Key, Components, Merged),
+    findall(relative(Ticks, Other, Calls),
+            ( member(Other-t(Self, Children, Calls), Merged),
+              Ticks is Self+Children
+            ),
+            Related).
+
+rel_dir(up,   callers).
+rel_dir(down, callees).
 
 %!  expand_hidden(+Tool, +Data, +Expanded, +Edges0, -Edges) is det.
 %
@@ -2022,87 +2035,6 @@ recursion_edge(Tool, Data, P, [edge(P, P, 0, Calls)|Edges], Edges) :-
     !.
 recursion_edge(_, _, _, Edges, Edges).
 
-%!  walk(+Up, +Down, +Tool, +Limits, +Seen, +Edges0, -Edges) is det.
-%
-%   Add a level of callers above the predicates in Up and of callees
-%   below those in Down, both Depth-Frontier pairs.  The calls of a
-%   level are added heaviest first; a call to a predicate that is not
-%   yet in the graph is only added while there is room for it.
-
-walk(UpDepth-Ups, DownDepth-Downs, Tool, Limits, Seen, Edges0, Edges) :-
-    candidates(callers, UpDepth, Ups, Tool, Limits, Above),
-    candidates(callees, DownDepth, Downs, Tool, Limits, Below),
-    append(Above, Below, Candidates),
-    (   Candidates == []
-    ->  Edges = Edges0
-    ;   map_list_to_pairs(candidate_ticks, Candidates, Keyed),
-        sort(1, @>=, Keyed, Sorted),
-        pairs_values(Sorted, Ordered),
-        Limits = limits(_, _, _, _, MaxNodes),
-        admit(Ordered, MaxNodes, Seen, Seen1, New, NewUps, NewDowns),
-        append(Edges0, New, Edges1),
-        UpDepth1 is UpDepth-1,
-        DownDepth1 is DownDepth-1,
-        walk(UpDepth1-NewUps, DownDepth1-NewDowns, Tool, Limits, Seen1,
-             Edges1, Edges)
-    ).
-
-candidates(_, Depth, _, _, _, []) :-
-    Depth =< 0,
-    !.
-candidates(Dir, _, Frontier, Tool, Limits, Candidates) :-
-    findall(Dir-E,
-            ( member(P, Frontier),
-              get(Tool, node_data, P, Data),
-              pred_edges(Dir, Tool, P, Data, Limits, PEdges),
-              member(E, PEdges)
-            ),
-            Candidates).
-
-candidate_ticks(_-edge(_, _, Ticks, _), Ticks).
-
-admit([], _, Seen, Seen, [], [], []).
-admit([Dir-E|T], Max, Seen0, Seen, Edges, Ups, Downs) :-
-    new_end(Dir, E, End),
-    (   memberchk(End, Seen0)
-    ->  Edges = [E|Edges1],
-        admit(T, Max, Seen0, Seen, Edges1, Ups, Downs)
-    ;   length(Seen0, Nodes),
-        Nodes < Max
-    ->  Edges = [E|Edges1],
-        (   Dir == callers
-        ->  Ups = [End|Ups1], Downs = Downs1
-        ;   Downs = [End|Downs1], Ups = Ups1
-        ),
-        admit(T, Max, [End|Seen0], Seen, Edges1, Ups1, Downs1)
-    ;   admit(T, Max, Seen0, Seen, Edges, Ups, Downs)
-    ).
-
-new_end(callers, edge(End, _, _, _), End).
-new_end(callees, edge(_, End, _, _), End).
-
-%!  pred_edges(+Dir, +Tool, +Pred, +Data, +Limits, -Edges) is det.
-%
-%   The calls to (callers) or from (callees) Pred, as far as
-%   prune_relatives/3 keeps them, merged over the cycles by
-%   merged_relatives/4.  Recursion is added by call_graph/4.
-
-pred_edges(Dir, Tool, Pred, Data, Limits, Edges) :-
-    get(Tool, components, Components),
-    get(Tool, measure, Measure),
-    merged_relatives(Measure, Pred, Data.Dir, Components, Merged),
-    findall(r(Ticks, Calls, Other),
-            ( member(Other-t(Self, Children, Calls), Merged),
-              Ticks is Self+Children
-            ),
-            Relatives),
-    prune_relatives(Relatives, Limits, Kept),
-    findall(Edge,
-            ( member(r(Ticks, Calls, Other), Kept),
-              edge(Dir, Pred, Other, Ticks, Calls, Edge)
-            ),
-            Edges).
-
 %!  recursive_calls(+Data, -Calls) is det.
 %
 %   The calls of the predicate of Data to itself.  The profile lists them
@@ -2115,35 +2047,6 @@ recursive_calls(Data, Calls) :-
                     arg(5, Rel, C)
                   ),
                   Calls).
-
-%!  prune_relatives(+Relatives, +Limits, -Kept) is det.
-%
-%   Up to PruneAbove relatives are all kept.  Of more, keep those that
-%   take at least half their fair share, Total/N, of the time, at most
-%   MaxRelatives of them, heaviest first.  Relatives that take no time
-%   go with that, unless none of them takes any.
-
-prune_relatives(Relatives, limits(_, _, PruneAbove, MaxRelatives, _),
-                Kept) :-
-    length(Relatives, N),
-    (   N =< PruneAbove
-    ->  Kept = Relatives
-    ;   aggregate_all(sum(T), member(r(T,_,_), Relatives), Total),
-        include(fair_share(N, Total), Relatives, Fair),
-        sort(0, @>=, Fair, Heaviest),
-        max_prefix(Heaviest, MaxRelatives, Kept)
-    ).
-
-fair_share(N, Total, r(Ticks, _, _)) :-
-    Ticks*2*N >= Total.
-
-max_prefix(List, Max, Prefix) :-
-    length(List, Len),
-    Len > Max,
-    !,
-    length(Prefix, Max),
-    append(Prefix, _, List).
-max_prefix(List, _, List).
 
 %!  merged_relatives(+Measure, +Pred, +Relatives, +Components,
 %!                   -Merged) is det.
@@ -2274,11 +2177,6 @@ pop_component([W|Stack0], V, NC, Comps0, Stack, Comps) :-
 
 edge(callers, Pred, Other, Ticks, Calls, edge(Other, Pred, Ticks, Calls)).
 edge(callees, Pred, Other, Ticks, Calls, edge(Pred, Other, Ticks, Calls)).
-
-edge_ends(callers, Edges, Ends) :-
-    findall(P, (member(edge(P,To,_,_), Edges), P \== To), Ends).
-edge_ends(callees, Edges, Ends) :-
-    findall(P, (member(edge(From,P,_,_), Edges), P \== From), Ends).
 
 unique_edges(Edges, Unique) :-
     unique_edges(Edges, [], Unique).

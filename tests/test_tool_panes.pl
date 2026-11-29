@@ -75,6 +75,7 @@ Run with:
 :- initialization(sandbox_tracer_config(_), now).
 
 :- use_module(library(pce)).
+:- use_module(library(focus_graph), [focus_relatives/5]).
 :- initialization(remove_sandbox_at_exit, now).
 :- use_module(library(plunit)).
 :- use_module(library(swi_ide)).
@@ -2374,30 +2375,37 @@ test(a_moved_graph_stays_where_it_was_put,
 
 %       Pruning the callers or callees of a predicate in the graph.
 
+%       The profiler prunes them using library(focus_graph).
+
 test(few_relatives_are_all_shown, Kept == 5) :-
     numlist(1, 5, Ns),
-    findall(r(0, 1, N), member(N, Ns), Rs),
-    pce_profile:prune_relatives(Rs, limits(2, 2, 6, 12, 30), K),
+    findall(relative(0, N, 1), member(N, Ns), Rs),
+    prune(Rs, K),
     length(K, Kept).
 
 test(relatives_that_share_the_time_are_all_shown, Kept == 10) :-
     numlist(1, 10, Ns),
-    findall(r(T, 1, N), (member(N, Ns), T is 9+N mod 3), Rs),
-    pce_profile:prune_relatives(Rs, limits(2, 2, 6, 12, 30), K),
+    findall(relative(T, N, 1), (member(N, Ns), T is 9+N mod 3), Rs),
+    prune(Rs, K),
     length(K, Kept).
 
 test(relatives_that_take_next_to_nothing_are_not,
-     Kept == [r(900, 1, heavy)]) :-
+     Kept == [relative(900, heavy, 1)]) :-
     numlist(1, 20, Ns),
-    findall(r(5, 1, N), member(N, Ns), Light),
-    pce_profile:prune_relatives([r(900, 1, heavy)|Light],
-                                limits(2, 2, 6, 12, 30), Kept).
+    findall(relative(5, N, 1), member(N, Ns), Light),
+    prune([relative(900, heavy, 1)|Light], Kept).
 
 test(no_more_relatives_than_max_relatives, Kept == 12) :-
     numlist(1, 20, Ns),
-    findall(r(10, 1, N), member(N, Ns), Rs),
-    pce_profile:prune_relatives(Rs, limits(2, 2, 6, 12, 30), K),
+    findall(relative(10, N, 1), member(N, Ns), Rs),
+    prune(Rs, K),
     length(K, Kept).
+
+prune(Relatives, Kept) :-
+    focus_relatives(given_relatives(Relatives), down, node,
+                    limits(2, 2, 6, 12, 30), Kept).
+
+given_relatives(Relatives, _Dir, _Node, Relatives).
 
 has_dot :-
     absolute_file_name(path(dot), _,

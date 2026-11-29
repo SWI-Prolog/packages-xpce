@@ -46,6 +46,8 @@
 :- use_module(library(pce)).
 :- use_module(library(pane_frame)).
 :- use_module(library(xdot)).
+:- use_module(library(focus_graph),
+              [focus_graph/5, focus_hidden/6, focus_show_all/4]).
 :- use_module(library(pce_filter_item), []).
 :- use_module(library(tabbed_window), []).
 :- use_module(library(pce_pin_button), []).
@@ -485,8 +487,8 @@ idg_focus_graph(PredGraph, Focus, Limits, Graph) :-
 idg_focus_graph(idg(PNodes, PEdges), Focus, Limits, graph(Nodes, Edges),
                 Options) :-
     option(show_all(ShowAll), Options, []),
-    focus_preds(PEdges, Focus, Limits, Preds0),
-    add_all_relatives(ShowAll, PEdges, Preds0, Preds),
+    focus_graph(idg_relatives(PEdges), Focus, Limits, Preds0, _),
+    focus_show_all(idg_relatives(PEdges), ShowAll, Preds0, Preds),
     findall(node(pred(PI), Label, C, I, Kind),
             ( member(PI, Preds),
               (   memberchk(node(PI, C, I), PNodes)
@@ -504,7 +506,8 @@ idg_focus_graph(idg(PNodes, PEdges), Focus, Limits, graph(Nodes, Edges),
     findall(More-MoreEdge,
             ( member(PI, Preds),
               member(Dir, [up, down]),
-              hidden_relatives(PEdges, Dir, PI, Preds, NPreds, NEdges),
+              focus_hidden(idg_relatives(PEdges), Dir, PI, Preds,
+                           NPreds, NEdges),
               format(atom(Label), '\u2026 ~D more', [NPreds]),
               More = node(more(Dir, PI), Label, NPreds, NEdges, more),
               more_edge(Dir, PI, NEdges, MoreEdge)
@@ -513,73 +516,20 @@ idg_focus_graph(idg(PNodes, PEdges), Focus, Limits, graph(Nodes, Edges),
     append(PredNodes, MoreNodes, Nodes),
     append(PredEdges, MoreEdges, Edges).
 
-%   hidden_relatives(+PEdges, +Dir, +PI, +Shown, -NPreds, -NEdges)
-%
-%   PI has NPreds relatives in direction Dir that are not in Shown,
-%   connected by NEdges IDG edges.  Fails if there are none.
-
-hidden_relatives(PEdges, Dir, PI, Shown, NPreds, NEdges) :-
-    findall(Other-C,
-            ( dir_edge(Dir, PEdges, PI, Other, C),
-              \+ memberchk(Other, Shown)
-            ), Hidden),
-    Hidden \== [],
-    length(Hidden, NPreds),
-    aggregate_all(sum(C), member(_-C, Hidden), NEdges).
-
-%   add_all_relatives(+ShowAll, +PEdges, +Preds0, -Preds)
-%
-%   Add all relatives of the Dir-PI pairs in ShowAll whose PI is in
-%   Preds0.  A predicate added may itself be in ShowAll, so this repeats
-%   until nothing is added.
-
-add_all_relatives(ShowAll, PEdges, Preds0, Preds) :-
-    findall(Other,
-            ( member(Dir-PI, ShowAll),
-              memberchk(PI, Preds0),
-              dir_edge(Dir, PEdges, PI, Other, _),
-              \+ memberchk(Other, Preds0)
-            ), New0),
-    list_to_set(New0, New),
-    (   New == []
-    ->  Preds = Preds0
-    ;   append(Preds0, New, Preds1),
-        add_all_relatives(ShowAll, PEdges, Preds1, Preds)
-    ).
-
 more_edge(up,   PI, C, edge(more(up, PI), pred(PI), C)).
 more_edge(down, PI, C, edge(pred(PI), more(down, PI), C)).
 
-focus_preds(PEdges, Focus, Limits, Preds) :-
-    Limits = limits(UpDepth, DownDepth, _, _, MaxNodes),
-    relatives(PEdges, up, Focus, Limits, Ups),
-    relatives(PEdges, down, Focus, Limits, Downs),
-    pairs_values(Ups, UpPreds),
-    pairs_values(Downs, DownPreds),
-    append([[Focus], UpPreds, DownPreds], Seen0),
-    list_to_set(Seen0, Seen),
-    MoreUp is UpDepth-1,
-    MoreDown is DownDepth-1,
-    grow(MoreUp-UpPreds, MoreDown-DownPreds, PEdges, Limits, MaxNodes,
-         Seen, Preds).
-
-%   relatives(+PEdges, +Dir, +Pred, +Limits, -Relatives)
+%   idg_relatives(+PEdges, +Dir, +Pred, -Related)
 %
-%   Relatives is a list Count-Other of the predicates that affect Pred
-%   (up) or that Pred affects (down), pruned as described above,
-%   heaviest first.
+%   The relatives of Pred for focus_graph/5: the predicates that affect
+%   Pred (up) or that Pred affects (down), weighted by the number of
+%   IDG edges.
 
-relatives(PEdges, Dir, Pred, limits(_, _, PruneAbove, MaxRelatives, _),
-          Relatives) :-
-    findall(C-Other, dir_edge(Dir, PEdges, Pred, Other, C), Pairs0),
-    sort(1, @>=, Pairs0, Pairs),
-    length(Pairs, N),
-    (   N =< PruneAbove
-    ->  Relatives = Pairs
-    ;   aggregate_all(sum(C), member(C-_, Pairs), Total),
-        include(fair_share(N, Total), Pairs, Fair),
-        max_prefix(Fair, MaxRelatives, Relatives)
-    ).
+:- public idg_relatives/4.
+
+idg_relatives(PEdges, Dir, Pred, Related) :-
+    findall(relative(C, Other, C), dir_edge(Dir, PEdges, Pred, Other, C),
+            Related).
 
 dir_edge(up, PEdges, Pred, Other, C) :-
     member(edge(Other, Pred, C), PEdges),
@@ -587,64 +537,6 @@ dir_edge(up, PEdges, Pred, Other, C) :-
 dir_edge(down, PEdges, Pred, Other, C) :-
     member(edge(Pred, Other, C), PEdges),
     Other \== Pred.
-
-fair_share(N, Total, C-_) :-
-    C*2*N >= Total.
-
-max_prefix(List, Max, Prefix) :-
-    length(List, Len),
-    Len > Max,
-    !,
-    length(Prefix, Max),
-    append(Prefix, _, List).
-max_prefix(List, _, List).
-
-%   grow(+Up, +Down, +PEdges, +Limits, +MaxNodes, +Seen, -Preds)
-%
-%   Add a level of relatives above the predicates of the Depth-Frontier
-%   pair Up and below those of Down, heaviest first, while there is room.
-
-grow(UpDepth-Ups, DownDepth-Downs, PEdges, Limits, Max, Seen, Preds) :-
-    candidates(up, UpDepth, Ups, PEdges, Limits, Above),
-    candidates(down, DownDepth, Downs, PEdges, Limits, Below),
-    append(Above, Below, Candidates0),
-    sort(1, @>=, Candidates0, Candidates),
-    (   Candidates == []
-    ->  Preds = Seen
-    ;   admit(Candidates, Max, Seen, Seen1, NewUps, NewDowns),
-        UpDepth1 is UpDepth-1,
-        DownDepth1 is DownDepth-1,
-        (   NewUps == [], NewDowns == []
-        ->  Preds = Seen1
-        ;   grow(UpDepth1-NewUps, DownDepth1-NewDowns, PEdges, Limits, Max,
-                 Seen1, Preds)
-        )
-    ).
-
-candidates(_, Depth, _, _, _, []) :-
-    Depth =< 0,
-    !.
-candidates(Dir, _, Frontier, PEdges, Limits, Candidates) :-
-    findall(C-(Dir-Other),
-            ( member(P, Frontier),
-              relatives(PEdges, Dir, P, Limits, Rs),
-              member(C-Other, Rs)
-            ), Candidates).
-
-admit([], _, Seen, Seen, [], []).
-admit([_-(Dir-P)|T], Max, Seen0, Seen, Ups, Downs) :-
-    (   memberchk(P, Seen0)
-    ->  admit(T, Max, Seen0, Seen, Ups, Downs)
-    ;   length(Seen0, N),
-        N < Max
-    ->  append(Seen0, [P], Seen1),
-        (   Dir == up
-        ->  Ups = [P|Ups1], Downs = Downs1
-        ;   Downs = [P|Downs1], Ups = Ups1
-        ),
-        admit(T, Max, Seen1, Seen, Ups1, Downs1)
-    ;   admit(T, Max, Seen0, Seen, Ups, Downs)
-    ).
 
 
                  /*******************************
