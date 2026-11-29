@@ -58,7 +58,7 @@ RedrawAreaCircle(Circle c, Area a)
   Shadow s = toShadow(c->shadow);
   if ( s )
     r_drop_shadow(s, NAME_ellipse, x, y, w, h, 0);
-  r_thickness(valInt(c->pen));
+  r_thickness(valNum(c->pen));
   r_dash(c->texture);
   r_ellipse(x, y, w, h, c->fill);
 

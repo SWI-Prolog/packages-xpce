@@ -147,7 +147,7 @@ RedrawAreaSlider(Slider s, Area a)
 
   initialiseDeviceGraphical(s, &x, &y, &w, &h);
   NormaliseArea(x, y, w, h);
-  r_thickness(valInt(s->pen));
+  r_thickness(valNum(s->pen));
   r_dash(s->texture);
 
   compute_slider(s, &ny, &vx, &vy, &lx, &ly, &sx, &sy, &hx, &hy);

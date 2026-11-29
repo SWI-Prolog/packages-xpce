@@ -3242,7 +3242,7 @@ graphicsStateGraphical(Graphical gr,
 		       Int pen, Any texture,
 		       Colour colour, Colour background)
 { if ( notDefault(pen) )
-    r_thickness(valInt(pen));
+    r_thickness(valNum(pen));
   if ( notDefault(texture) )
   { if ( instanceOfObject(texture, ClassStrokeStyle) )
       lockObject(texture, ON);

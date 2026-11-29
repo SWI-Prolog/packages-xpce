@@ -62,7 +62,7 @@ RedrawAreaBox(Box b, Area a)
   if ( s )
     r_drop_shadow(s, NAME_box, x, y, w, h, valInt(b->radius));
   r_filloffset(b->fill_offset, x, y, &state);
-  r_thickness(valInt(b->pen));
+  r_thickness(valNum(b->pen));
   r_dash(b->texture);
   r_box(x, y, w, h, valInt(b->radius), b->fill);
   r_fillrestore(&state);

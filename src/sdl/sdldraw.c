@@ -99,12 +99,17 @@ typedef struct
 #define InvTranslate(x, y) { x -= context.offset_x; y -= context.offset_y; }
 #define CR (context.cr)
 
+/* The area of a stroke of width pen that is centred on the outline of
+ * x,y,w,h and stays inside it: the outline is moved inside by half the
+ * pen.
+ */
+
 #define FloatArea(x, y, w, h)		     \
   double _lw = (double)context.pen/2.0;	     \
-  double fx = (x)+_lw/2.0;		     \
-  double fy = (y)+_lw/2.0;		     \
-  double fw = (w)-_lw;			     \
-  double fh = (h)-_lw;
+  double fx = (x)+_lw;			     \
+  double fy = (y)+_lw;			     \
+  double fw = (w)-2.0*_lw;		     \
+  double fh = (h)-2.0*_lw;
 
 static void pce_cairo_set_source_color(cairo_t *cr, Colour pce);
 static void pce_cairo_set_source_gradient(cairo_t *cr, Gradient g,
@@ -1190,6 +1195,31 @@ my_cairo_rounded_rectangle(cairo_t *cr, double x, double y, double w, double h,
  * @param r The radius for rounded corners.
  * @param fill The fill pattern or color.
  */
+/* A box at the scale of the screen (or an integer multiple thereof)
+ * has crisp, pixel aligned edges.  If the box is drawn under a
+ * transformation that scales it down, rotates it or scales it by a
+ * fraction, edges that are not anti-aliased are lost or uneven: a line
+ * that becomes thinner than a pixel only shows on the pixels whose
+ * centre it covers.
+ */
+
+static bool
+crisp_edges(cairo_t *cr, double pen)
+{ cairo_matrix_t m;
+
+  cairo_get_matrix(cr, &m);
+  if ( m.xy != 0.0 || m.yx != 0.0 )
+    return false;
+  if ( m.xx != floor(m.xx) || m.yy != floor(m.yy) ||
+       m.xx < 1.0 || m.yy < 1.0 )
+    return false;
+  if ( pen != floor(pen) )
+    return false;
+
+  return true;
+}
+
+
 void
 r_box(int x, int y, int w, int h, int r, Any fill)
 { Translate(x, y);
@@ -1203,7 +1233,8 @@ r_box(int x, int y, int w, int h, int r, Any fill)
   cairo_new_path(CR);
   cairo_set_line_width(CR, context.pen);
   cairo_save(CR);
-  cairo_set_antialias(CR, CAIRO_ANTIALIAS_NONE);
+  if ( crisp_edges(CR, context.pen) )
+    cairo_set_antialias(CR, CAIRO_ANTIALIAS_NONE);
   if ( r )
     my_cairo_rounded_rectangle(CR, fx, fy, fw, fh, r, true);
   else

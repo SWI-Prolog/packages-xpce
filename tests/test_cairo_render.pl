@@ -56,7 +56,8 @@ test_cairo_render :-
                 gradient_units,
                 clip,
                 blend,
-                export
+                export,
+                pens
               ]).
 
 %!  pixel_after_drawing(+Graphical, +Size, +X, +Y, -RGBA) is det.
@@ -508,3 +509,82 @@ test(svg_cannot_write, fail) :-
     catch(send(B, svg, '/nonexistent/dir/out.svg'), _, fail).
 
 :- end_tests(export).
+
+
+                 /*******************************
+                 *             PENS             *
+                 *******************************/
+
+%   dark_lines(+Image, +Dir, +At, -Lines)
+%
+%   Lines are the coordinates of the pixels on the row (Dir = row) or
+%   column (Dir = column) At that are darker than light grey.
+
+dark_lines(I, Dir, At, Lines) :-
+    get(I, size, size(W, H)),
+    (   Dir == column
+    ->  Max is H-1
+    ;   Max is W-1
+    ),
+    findall(V,
+            ( between(0, Max, V),
+              (   Dir == column
+              ->  get(I, pixel, At, V, C)
+              ;   get(I, pixel, V, At, C)
+              ),
+              get(C, red, R),
+              R < 200
+            ), Lines).
+
+white_image(Size, I) :-
+    new(I, image(@nil, Size, Size, pixmap)),
+    send(I, fill, colour(white)).
+
+:- begin_tests(pens).
+
+%   A pen of 0.5 is not truncated to 0.
+
+test(fractional_pen, [Top, Bottom] == [true, true]) :-
+    white_image(100, I),
+    new(B, box(40, 30)),
+    send(B, pen, 0.5),
+    send(I, draw_in, B, point(10, 10)),
+    dark_lines(I, column, 25, Ys),
+    ( memberchk(10, Ys) -> Top = true ; Top = false ),
+    ( memberchk(39, Ys) -> Bottom = true ; Bottom = false ),
+    free(I).
+
+%   A box that is scaled down keeps all its edges.
+
+test(scaled_box, [Horizontal, Vertical] == [2, 2]) :-
+    white_image(100, I),
+    new(F, figure),
+    send(F, display, new(B, box(100, 60))),
+    send(B, pen, 1),
+    send(F, transform, transform(0, 0.4)),
+    send(I, draw_in, F, point(10, 10)),
+    dark_lines(I, column, 20, Ys),
+    dark_lines(I, row, 20, Xs),
+    length(Ys, Horizontal),
+    length(Xs, Vertical),
+    free(I).
+
+%   A thick pen stays inside the area of the box.
+
+test(thick_pen_inside, [Outside, Inside] == [[], [10, 11, 12, 13]]) :-
+    white_image(100, I),
+    new(B, box(40, 30)),
+    send(B, pen, 4),
+    send(I, draw_in, B, point(10, 10)),
+    dark_lines(I, row, 25, Xs),
+    include(outside(10, 49), Xs, Outside),
+    include(between(10, 19), Xs, Inside),
+    free(I).
+
+outside(Min, Max, X) :-
+    (   X < Min
+    ->  true
+    ;   X > Max
+    ).
+
+:- end_tests(pens).

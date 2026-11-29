@@ -151,7 +151,7 @@ RedrawAreaArc(ArcObj a, Area area)
   cx = valInt(a->position->x);
   cy = valInt(a->position->y);
 
-  r_thickness(valInt(a->pen));
+  r_thickness(valNum(a->pen));
   r_dash(a->texture);
 
   r_arc(cx - aw, cy - ah,

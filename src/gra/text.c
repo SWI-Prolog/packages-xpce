@@ -241,7 +241,7 @@ RedrawAreaText(TextObj t, Area a)
 
   repaintText(t, x, y, w, h);
   if ( t->pen != ZERO )
-  { r_thickness(valInt(t->pen));
+  { r_thickness(valNum(t->pen));
     r_dash(t->texture);
     r_box(x, y, w, h, 0, NIL);
   }

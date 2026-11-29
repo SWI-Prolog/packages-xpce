@@ -136,7 +136,7 @@ RedrawAreaTextMargin(TextMargin m, Area a)
   if ( z && notNil(z) )
   { r_3d_box(x, y, w, h, 0, z, false);
   } else
-  { r_thickness(valInt(m->pen));
+  { r_thickness(valNum(m->pen));
     r_dash(m->texture);
     r_box(x, y, w, h, 0, NIL);
   }

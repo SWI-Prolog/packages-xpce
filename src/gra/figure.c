@@ -84,7 +84,7 @@ RedrawBoxFigure(Figure f, Area area)
     { r_fill(x, y, w, h, f->background);
       rval = f->background;
     } else
-    { r_thickness(valInt(f->pen));
+    { r_thickness(valNum(f->pen));
       r_dash(f->texture);
 
       if ( notNil(f->elevation) )

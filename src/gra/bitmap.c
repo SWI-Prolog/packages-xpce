@@ -124,7 +124,7 @@ RedrawAreaBitmap(BitmapObj b, Area a)
     r_image(b->image, 0, 0, x, y, w, h);
 
   if ( b->pen != ZERO )
-  { r_thickness(valInt(b->pen));
+  { r_thickness(valNum(b->pen));
     r_dash(b->texture);
     r_box(x, y, w, h, 0, NIL);
   }

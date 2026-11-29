@@ -238,7 +238,7 @@ RedrawAreaTree(Tree t, Area area)
 	Image cimg = getClassVariableValueObject(t, NAME_collapsedImage);
 	Image eimg = getClassVariableValueObject(t, NAME_expandedImage);
 
-	r_thickness(valInt(proto->pen));
+	r_thickness(valNum(proto->pen));
 	r_dash(proto->texture);
 	if ( notDefault(proto->colour) )
 	  old = r_colour(proto->colour);
