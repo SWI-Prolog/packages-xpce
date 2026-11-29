@@ -58,13 +58,15 @@
 :- autoload(library(swi_ide), [prolog_ide/1]).
 :- use_module(pce_toc).
 :- use_module(pce_arm).
-:- use_module(pce_tagged_connection).
 :- use_module(dragdrop).
 :- use_module(pce_prolog_xref).
 :- use_module(library(prolog_xref)).
-:- use_module(print_graphics).
-:- use_module(graphviz_layout).
-:- autoload(library(apply), [foldl/4, maplist/3]).
+:- use_module(find_file).
+:- use_module(xdot, []).
+:- use_module(graphviz_graph, [graphviz_graph_display/2]).
+:- autoload(library(apply), [foldl/4, maplist/3, exclude/3]).
+:- pce_global(@finder, new(finder)).
+:- autoload(library(readutil), [read_file_to_string/3]).
 :- use_module(tabular).
 :- use_module(pce_filter_item, []).
 :- use_module(library(lists)).
@@ -99,7 +101,8 @@ gxref_version('1.0').
 
 setting_menu([ warn_autoload,
                warn_not_called,
-               hide_system_files
+               hide_system_files,
+               hide_config_files
              ]).
 
 %   setting(+Name, ?Value) is semidet.
@@ -169,15 +172,16 @@ class_variable(warn_not_called,    bool, @on,
                "Warn about predicates that are not called").
 class_variable(hide_system_files,  bool, @on,
                "Hide the files of the system libraries").
-class_variable(hide_profile_files, bool, @on,
-               "Hide the files of the user's profile").
+class_variable(hide_config_files,  bool, @on,
+               "Hide the user's configuration files").
 
 initialise(F) :->
     send_super(F, initialise, xref),
     send(F, append_window, new(FilterDialog, xref_filter_dialog)),
     send(F, append_window, new(BrowserTabs, tabbed_window),
          FilterDialog, below),
-    send(F, append_window, new(WSTabs, tabbed_window), BrowserTabs, right),
+    send(F, append_window, new(WSTabs, xref_workspace_tabs), BrowserTabs,
+         right),
     send(BrowserTabs, name, browsers),
     send(BrowserTabs, hor_shrink, 10),
     send(BrowserTabs, hor_stretch, 10),
@@ -245,14 +249,16 @@ workspace(F, Which:name, Create:[bool], Expose:bool, WS:window) :<-
     ->  workspace_term(Which, New),
         new(WS, New),
         send(WS, name, Which),
-        send(Tabs, append, WS)
+        send(Tabs, append, WS),
+        send(WS, update)
     ),
     (   Expose == @on
     ->  send(Tabs, on_top, WS?name)
     ;   true
     ).
 
-workspace_term(file_info, prolog_file_info).
+workspace_term(dependencies, xref_depgraph).
+workspace_term(file_details, prolog_file_info).
 workspace_term(header,    xref_view).
 
 browser(F, Which:name, Browser:browser) :<-
@@ -302,9 +308,43 @@ xref_file(F, File) :-
 :- pce_group(actions).
 
 
-file_info(F, File:name) :->
-    "Show summary info on File"::
-    get(F, workspace, file_info, @on, @on, Window),
+drop_workspace(F, Obj:object) :->
+    "Handle a file or directory dropped on the workspaces"::
+    (   send(Obj, instance_of, xref_directory_text)
+    ->  get(F, workspace, dependencies, @on, @on, G),
+        send(G, drop, Obj, G?visible?center)
+    ;   send(Obj, instance_of, xref_file_text)
+    ->  get(Obj, path, File),
+        send(F, file_details, File)
+    ).
+
+add_module_headers(F, Files:chain) :->
+    "Add a module header to the files of Files that are not modules"::
+    chain_list(Files, List0),
+    forall(member(File, List0), xref_file(F, File)),
+    exclude(is_module_file, List0, List),
+    length(List, N),
+    (   N =:= 0
+    ->  send(F, report, warning, 'No non-module files')
+    ;   (   List = [One]
+        ->  format(string(Question), 'Add a module header to ~w?', [One])
+        ;   format(string(Question),
+                   'Add a module header to ~D non-module files?', [N])
+        ),
+        send(@display, confirm, F, Question)
+    ->  maplist(module_header_text, List, Headers),
+        maplist(add_header_to_file, List, Headers),
+        forall(member(File, List), xref_file(F, File)),
+        send(F, update_browsers),
+        send(F, report, status,
+             'Added module header to %d files; reload them to make them \c
+              modules', N)
+    ;   true
+    ).
+
+file_details(F, File:name) :->
+    "Show the details of File"::
+    get(F, workspace, file_details, @on, @on, Window),
     send(Window, file, File),
     broadcast(xref_refresh_file(File)).
 
@@ -347,12 +387,12 @@ pce_to_prolog_bool(@off, false).
 
 pce_preferences:preferences(xref_tool,
     [ xref_tool            - [ warn_autoload, warn_not_called,
-                               hide_system_files, hide_profile_files
+                               hide_system_files, hide_config_files
                              ],
       xref_predicate_text  - [ colour, colour_autoload, colour_global,
                                colour_undefined, colour_not_called
                              ],
-      xref_file_graph_node - [ background, colour, font ],
+      xref_depgraph        - [ engine, node_background, node_colour ],
       prolog_file_info     - [ header_colour, header_background ]
     ]).
 
@@ -368,6 +408,38 @@ tabbed(F, Which, Tabs) :-
     get(Windows, find, and(message(@arg1, instance_of, tabbed_window),
                            @arg1?name == Which), Tabs).
 
+
+%   The workspaces can be closed and are created again when needed (see
+%   xref_tool <-workspace).  Dropping a file or directory on a workspace
+%   that does not take it itself shows the details of the file or the
+%   dependencies of the files in the directory.
+
+:- pce_begin_class(xref_workspace_tabs, tabbed_window,
+                   "Workspaces of the cross-referencer").
+
+new_tab(_W, Window:window, Label:[name], Tab:tab) :<-
+    "Create a tab that can be closed"::
+    new(Tab, window_tab(Window, Label)),
+    send(Tab, closable, @on).
+
+drop(W, Obj:object) :->
+    "Show a file's details or a directory's dependencies"::
+    xref_tool(W, Tool),
+    send(Tool, drop_workspace, Obj).
+
+preview_drop(W, Obj:object*) :->
+    "Tell what a drop does"::
+    (   Obj == @nil
+    ->  send(W, report, status, '')
+    ;   send(Obj, instance_of, xref_file_text)
+    ->  send(W, report, status, 'Show details of %s', Obj?path)
+    ;   send(Obj, instance_of, xref_directory_text)
+    ->  send(W, report, status, 'Show dependencies of %s', Obj?path)
+    ;   true
+    ).
+
+:- pce_end_class(xref_workspace_tabs).
+
 %!  xref_tool(+Object, -Tool) is semidet.
 %
 %   The cross-referencer a graphical of it belongs to.  It used to be
@@ -382,210 +454,359 @@ xref_tool(Obj, Tool) :-
                  *            WORKSPACE         *
                  *******************************/
 
-:- pce_begin_class(xref_depgraph, picture,
-                   "Workspace showing dependecies").
-:- use_class_template(arm).
-:- use_class_template(print_graphics).
+:- pce_begin_class(xref_depgraph, xdot_window,
+                   "Workspace showing the dependencies between files").
+
+/* The dependency view shows files and the predicates they import from
+each other.  It is a graph laid out by graphviz (see library(xdot) and
+library(graphviz_graph)): the nodes are the files, labelled by their
+base name, and an edge from one file to another tells how many
+predicates the second imports from the first.  Clicking the edge shows
+these predicates.  The graph is drawn again each time a file is added
+or removed.
+
+The user can move the files.  Graphviz then routes the edges again.
+From then on, the graph is in "manual" mode: the files keep their
+places when files are added or removed, and the files that are added
+are placed around them using neato.  Choosing a layout engine or
+"Layout again" lays out the whole graph again.
+*/
+
+variable(files,  prolog, get, "Files shown, in the order added").
+variable(ids,    prolog, get, "Id-File pairs of the nodes").
+variable(engine, name,   get, "Graphviz layout engine").
+variable(places, prolog, get, "File-point(X,Y) of moved graphs, else []").
+
+class_variable(renderer, {xdot,graphicals}, graphicals,
+               "Draw the graph as graphviz does or with own graphicals").
+class_variable(engine, {dot,neato,fdp,sfdp,circo,twopi}, dot,
+               "Graphviz engine that lays out the graph").
+class_variable(node_background, colour, xref_node_background,
+               "Background of a file").
+class_variable(node_colour,     colour, xref_node_foreground,
+               "Colour of the name of a file").
+
+engines([dot, neato, fdp, sfdp, circo, twopi]).
 
 initialise(W) :->
-    send_super(W, initialise),
+    send_super(W, initialise, @default, dependencies),
+    send(W, name, dependencies),        % the workspace name, see ->on_top
+    send(W, slot, files, []),
+    send(W, slot, ids, []),
+    send(W, slot, places, []),
+    get(W, class_variable_value, engine, Engine),
+    send(W, slot, engine, Engine),
+    get(W, xdot, X),
+    send(X, movable_nodes, @on),
+    send(X, node_moved, message(W, node_moved, @arg1)),
+    send(X, node_clicked, message(W, details, @arg1)),
+    send(X, edge_popup, new(EP, popup(called_by))),
+    send(EP, update_message, message(W, fill_edge_popup, @receiver, @arg1)),
+    send(X, node_popup, new(NP, popup)),
+    send_list(NP, append,
+              [ menu_item(edit, message(W, edit, @arg1)),
+                menu_item(details, message(W, details, @arg1)),
+                gap,
+                menu_item(show_exports,
+                          message(W, show_import_exports, @arg1, export)),
+                menu_item(show_imports,
+                          message(W, show_import_exports, @arg1, import)),
+                gap,
+                menu_item(hide, message(W, hide, @arg1))
+              ]),
     send(W, popup, new(P, popup)),
+    engines(Engines),
+    new(Layout, popup(layout, message(W, engine, @arg1))),
+    send(Layout, show_current, @on),
+    send(Layout, update_message,
+         message(Layout, selection, W?engine)),
+    forall(member(E, Engines), send(Layout, append, menu_item(E))),
     send_list(P, append,
-              [ menu_item(layout, message(W, layout)),
+              [ Layout,
+                menu_item(layout_again, message(W, layout_again)),
                 gap,
                 menu_item(view_whole_project, message(W, show_project)),
                 gap,
-                menu_item(clear, message(W, clear, destroy)),
+                menu_item(clear, message(W, clear_graph)),
                 gap,
-                menu_item(print, message(W, print))
+                menu_item(export_as, message(W, export_as))
               ]).
 
-update(P) :->
-    "Initial screen"::
-    send(P, display,
-         new(T, text('Drag files or directories to dependency view\n\c
-                          or use background menu to show the whole project')),
-         point(10,10)),
-    send(T, name, intro_text),
-    send(T, colour, grey50).
+update(W) :->
+    "Show the graph, or how to fill it if it is empty"::
+    send(W, render).
 
-remove_intro_text(P) :->
-    "Remove the introductionary text"::
-    (   get(P, member, intro_text, Text)
-    ->  send(Text, destroy)
-    ;   true
-    ).
-
-show_project(P) :->
-    get(P, sources, Sources),
-    send(P, clear, destroy),
-    forall(member(Src, Sources),
-           send(P, append, Src)),
-    send(P, update_links),
-    send(P, layout).
-
-sources(_, Sources:prolog) :<-
-    findall(S, dep_source(S), Sources).
-
-%!  dep_source(?Src)
-%
-%   Generate all sources for the dependecy graph one-by-one.
-
-dep_source(Src) :-
-    source_file(Src),
-    exists_file(Src),
-    (   setting(hide_system_files, true)
-    ->  \+ library_file(Src)
+render(W) :->
+    "Lay out and display the graph"::
+    get(W, files, Files),
+    get(W, xdot, X),
+    (   get(W, member, intro_text, Intro)
+    ->  send(Intro, destroy)
     ;   true
     ),
-    (   setting(hide_profile_files, true)
-    ->  \+ profile_file(Src)
-    ;   true
+    (   Files == []
+    ->  send(X, clear, destroy),
+        send(W, slot, ids, []),
+        send(W, display,
+             new(T, text('Drag files or directories to the dependency \c
+                          view\nor use the background menu to show the \c
+                          whole project')),
+             point(10,10)),
+        send(T, name, intro_text),
+        send(T, colour, grey50)
+    ;   numbered_files(Files, 0, Ids),
+        send(W, slot, ids, Ids),
+        get(W, places, Places),
+        layout_engine(W, Files, Places, Engine),
+        send(X, engine, Engine),
+        depgraph_term(W, Engine, Ids, Graph),
+        graphviz_graph_display(X, Graph),
+        (   Places == []
+        ->  true
+        ;   send(W, record_places)      % also those of the new files
+        ),
+        send(W, fit)
     ).
 
-append(P, File:name, Create:[bool|{always}]) :->
-    "Append File.  If Create == always also if a system file"::
-    default(Create, @on, C),
-    get(P, node, File, C, _).
+%   layout_engine(+Window, +Files, +Places, -Engine)
+%
+%   The engine to lay out Files.  If the user moved files, all files
+%   with a place keep it: if all have one, graphviz only routes the
+%   edges, else neato places the others around them.
 
-node(G, File:name, Create:[bool|{always}], Pos:[point],
-     Gr:xref_file_graph_node) :<-
-    "Get the node representing File"::
-    (   get(G, member, File, Gr)
-    ->  true
+layout_engine(W, _, [], Engine) :-
+    !,
+    get(W, engine, Engine).
+layout_engine(_, Files, Places, Engine) :-
+    (   forall(member(F, Files), memberchk(F-_, Places))
+    ->  Engine = nop2
+    ;   Engine = neato
+    ).
+
+numbered_files([], _, []).
+numbered_files([F|T0], I, [Id-F|T]) :-
+    format(atom(Id), 'f~d', [I]),
+    I1 is I+1,
+    numbered_files(T0, I1, T).
+
+depgraph_term(W, Engine, Ids, graph(Options, Nodes, Edges)) :-
+    get(W, places, Places),
+    get(W, class_variable_value, node_background, BG),
+    get(W, class_variable_value, node_colour, FG),
+    colour_name(BG, Fill),
+    colour_name(FG, Text),
+    (   Engine == dot
+    ->  GAttrs = [rankdir='LR', nodesep=0.25, ranksep=0.8]
+    ;   Places \== []                  % removing overlap moves fixed nodes
+    ->  GAttrs = [splines=true]
+    ;   GAttrs = [overlap=false, splines=true]
+    ),
+    Options = [ graph(GAttrs),
+                node([ shape=box, style='filled,rounded',
+                       fillcolor=Fill, fontcolor=Text, color=Text,
+                       fontname='Helvetica-Bold'
+                     ]),
+                edge([ color='#4060a0', fontcolor='#4060a0',
+                       arrowsize=0.7
+                     ])
+              ],
+    findall(node(Id, [label=Base, tooltip=Tip|Pos]),
+            ( member(Id-File, Ids),
+              file_base_name(File, Base),
+              file_tooltip(File, Tip),
+              (   memberchk(File-Point, Places)
+              ->  Pos = [pos=Point]
+              ;   Pos = []
+              )
+            ), Nodes),
+    findall(edge(EId, IId, [label=Label, tooltip=ETip]),
+            ( member(EId-Exporter, Ids),
+              member(IId-Importer, Ids),
+              export_link(Exporter, Importer, Callables),
+              length(Callables, N),
+              format(string(Label), '~D', [N]),
+              file_base_name(Exporter, EBase),
+              file_base_name(Importer, IBase),
+              format(string(ETip),
+                     '~w uses ~D predicates of ~w\n(right-click to show them)',
+                     [IBase, N, EBase])
+            ), Edges).
+
+%   The name of a colour for graphviz: #RRGGBB
+
+colour_name(Colour, Name) :-
+    get(Colour, red, R), get(Colour, green, G), get(Colour, blue, B),
+    format(atom(Name), '#~|~`0t~16r~2+~|~`0t~16r~2+~|~`0t~16r~2+',
+           [R, G, B]).
+
+%   The tooltip of a file: its full path and its name relative to a
+%   path alias, such as library(lists).
+
+file_tooltip(File, Tip) :-
+    (   file_name_on_path(File, Spec),
+        Spec \== File
+    ->  format(string(Tip), '~w\n~q', [File, Spec])
+    ;   format(string(Tip), '~w', [File])
+    ).
+
+node_file(W, Node:xdot_node, File:name) :<-
+    "File shown by Node"::
+    get(Node, name, Id),
+    get(W, ids, Ids),
+    memberchk(Id-File, Ids).
+
+engine(W, Engine:name) :->
+    "Lay out using another graphviz engine"::
+    send(W, slot, engine, Engine),
+    send(W, layout_again).
+
+layout_again(W) :->
+    "Forget where the user moved files and lay out the graph again"::
+    send(W, slot, places, []),
+    send(W, render).
+
+node_moved(W, _Node:graphviz_node) :->
+    "The user moved a file: keep all files where they are"::
+    send(W, record_places).
+
+record_places(W) :->
+    "Remember where all files are"::
+    get(W, ids, Ids),
+    get(W, xdot, X),
+    findall(File-point(CX, CY),
+            ( member(Id-File, Ids),
+              get(X, member, Id, Node),
+              get(Node?area, center, point(CX, CY))
+            ), Places),
+    send(W, slot, places, Places).
+
+:- pce_group(content).
+
+show_project(W) :->
+    "Show all files of the project"::
+    findall(S, dep_source(S), Sources),
+    send(W, slot, files, Sources),
+    send(W, slot, places, []),
+    send(W, render).
+
+clear_graph(W) :->
+    "Remove all files"::
+    send(W, slot, files, []),
+    send(W, slot, places, []),
+    send(W, render).
+
+add_files(W, Files:prolog, Create:[bool|{always}]) :->
+    "Add Files and draw the graph again"::
+    default(Create, @on, C),
+    get(W, files, Old),
+    foldl(add_file(C), Files, Old, New),
+    (   New == Old
+    ->  send(W, report, status, 'No files added')
+    ;   send(W, slot, files, New),
+        length(Old, N0),
+        length(New, N),
+        Added is N-N0,
+        send(W, report, status, '%d files added', Added),
+        send(W, render)
+    ).
+
+add_file(Create, File, Files0, Files) :-
+    (   memberchk(File, Files0)
+    ->  Files = Files0
     ;   (   Create == @on
         ->  dep_source(File)
         ;   Create == always
-        ),
-        (   Pos == @default
-        ->  get(G?visible, center, At)
-        ;   At = Pos
-        ),
-        send(G, display, new(Gr, xref_file_graph_node(File)), At),
-        send(G, remove_intro_text)
+        )
+    ->  append(Files0, [File], Files)
+    ;   Files = Files0
     ).
 
-update_links(G) :->
-    "Add all export links"::
-    send(G?graphicals, for_all,
-         if(message(@arg1, instance_of, xref_file_graph_node),
-            message(@arg1, create_export_links))).
+append(W, File:name, Create:[bool|{always}]) :->
+    "Add File.  If Create == always also if a system file"::
+    send(W, add_files, [File], Create).
 
-%   A full layout places the connected nodes using graphviz, which
-%   puts the files that export to others left of those that import
-%   from them.  Nodes added to a graph the user may have arranged
-%   (MoveOnly) are placed by the spring embedder, which leaves the
-%   others where they are.  So is the whole graph if graphviz cannot be
-%   used.
+hide(W, Node:xdot_node) :->
+    "Remove the file of Node"::
+    get(W, node_file, Node, File),
+    get(W, files, Files0),
+    delete(Files0, File, Files),
+    send(W, slot, files, Files),
+    send(W, render).
 
-layout(G, MoveOnly:[chain]) :->
-    "Do graph layout"::
-    get(G?graphicals, find_all,
-        message(@arg1, instance_of, xref_file_graph_node), Nodes),
-    get(Nodes, find_all, not(@arg1?connections), UnConnected),
-    send(Nodes, subtract, UnConnected),
-    new(Pos, point(10,10)),
-    send(UnConnected, for_all,
-         and(message(@arg1, position, Pos),
-             message(Pos, offset, 0, 25))),
-    (   send(Nodes, empty)
-    ->  true
-    ;   MoveOnly == @default,
-        chain_list(UnConnected, UnConnectedList),
-        chain_list(Nodes, NodeList),
-        graphviz_place(UnConnectedList, NodeList)
-    ->  true
-    ;   get(Nodes, head, First),
-        send(First, layout,
-             nominal := 100,
-             iterations := 1000,
-             network := Nodes,
-             move_only := MoveOnly)
-    ).
-
-%   graphviz_place(+UnConnected, +Nodes) is semidet.
-%
-%   Place Nodes right of the column of UnConnected nodes using graphviz.
-%   The tags of the connections get room as edge labels.  Fails, after
-%   printing why, if graphviz cannot be used.
-
-graphviz_place(UnConnected, Nodes) :-
-    (   UnConnected == []
-    ->  X0 = 10
-    ;   foldl(right_side, UnConnected, 0, Right),
-        X0 is Right + 40
+show_import_exports(W, Node:xdot_node, Which:{import,export}) :->
+    "Add the files that import from or export to the file of Node"::
+    get(W, node_file, Node, File),
+    (   Which == export
+    ->  findall(I, export_link(File, I, _), Files)
+    ;   findall(E, export_link(E, File, _), Files)
     ),
-    Y0 = 10,
-    maplist(gv_node, Nodes, GNodes),
-    findall(edge(From, To, Attrs),
-            ( member(From, Nodes),
-              get(From, connections, Chain),
-              chain_list(Chain, Connections),
-              member(C, Connections),
-              send(C, instance_of, xref_export_connection),
-              get(C, from, From),
-              get(C, to, To),
-              memberchk(To, Nodes),
-              gv_edge_attrs(C, Attrs)
-            ), Edges),
-    catch(graphviz_layout(graph([rankdir='LR', nodesep=0.25, ranksep=0.8],
-                                GNodes, Edges),
-                          layout(_, Places, _)),
-          E, (print_message(warning, E), fail)),
-    forall(member(node(N, point(X, Y)), Places),
-           ( CX is round(X0+X),
-             CY is round(Y0+Y),
-             send(N, center, point(CX, CY))
-           )).
+    send(W, add_files, Files).
 
-right_side(Gr, R0, R) :-
-    get(Gr, right_side, R1),
-    R is max(R0, R1).
+:- pce_group(actions).
 
-gv_node(N, node(N, size(W, H), [])) :-
-    get(N, size, size(W, H)).
+edit(W, Node:xdot_node) :->
+    "Edit the file of Node"::
+    get(W, node_file, Node, File),
+    auto_call(edit(file(File))).
 
-gv_edge_attrs(C, [label=size(W, H)]) :-
-    get(C, tag, Tag),
-    Tag \== @nil,
-    !,
-    get(Tag, size, size(W, H)).
-gv_edge_attrs(_, []).
+details(W, Node:xdot_node) :->
+    "Show the details of the file of Node"::
+    get(W, node_file, Node, File),
+    xref_tool(W, Tool),
+    send(Tool, file_details, File).
 
+fill_edge_popup(W, Popup:popup, Edge:xdot_edge) :->
+    "Fill the popup of Edge with the predicates it stands for"::
+    get(Edge, tail, TailId),
+    get(Edge, head, HeadId),
+    get(W, ids, Ids),
+    memberchk(TailId-Exporter, Ids),
+    memberchk(HeadId-Importer, Ids),
+    export_link(Exporter, Importer, Callables),
+    send(Popup, clear),
+    fill_callables_popup(Popup, Exporter, Importer, Callables).
+
+export_as(W) :->
+    "Save the graph as PDF or SVG"::
+    get(@finder, file, save,
+        chain(tuple('PDF', pdf), tuple('SVG', svg)),
+        @default, FileName),
+    send(W, export, FileName).
+
+export(W, FileName:name) :->
+    "Save the graph to FileName, as PDF or SVG by its extension"::
+    file_name_extension(_, Ext0, FileName),
+    downcase_atom(Ext0, Ext),
+    (   Ext == svg
+    ->  send(W, svg, file(FileName))
+    ;   send(W, pdf, file(FileName))
+    ),
+    send(W, report, status, 'Saved graph to %s', FileName).
 
 :- pce_group(dragdrop).
 
-drop(G, Obj:object, Pos:point) :->
-    "Drop a file on the graph"::
+drop(G, Obj:object, _Pos:point) :->
+    "Drop a file or the files of a directory on the graph"::
     (   send(Obj, instance_of, xref_file_text)
     ->  get(Obj, path, File),
-        (   get(G, node, File, Node)
-        ->  send(Node, flash)
-        ;   get(G, node, File, always, Pos, _Node),
-            send(G, update_links)
-        )
+        send(G, add_files, [File], always)
     ;   send(Obj, instance_of, xref_directory_text)
     ->  get(Obj, files, Files),
-        layout_new(G,
-                   (   send(Files, for_all,
-                            message(G, append, @arg1, always)),
-                       send(G, update_links)
-                   ))
+        chain_list(Files, List),
+        send(G, add_files, List, always)
     ).
 
-preview_drop(G, Obj:object*, Pos:point) :->
+preview_drop(G, Obj:object*, _Pos:point) :->
     "Show preview of drop"::
     (   Obj == @nil
     ->  send(G, report, status, '')
     ;   send(Obj, instance_of, xref_file_text)
-    ->  (   get(Obj, device, G)
-        ->  send(Obj, move, Pos)
-        ;   get(Obj, path, File),
-            get(Obj, string, Label),
-            (   get(G, node, File, _Node)
-            ->  send(G, report, status, '%s: already in graph', Label)
-            ;   send(G, report, status, 'Add %s to graph', Label)
-            )
+    ->  get(Obj, path, File),
+        get(Obj, string, Label),
+        get(G, files, Files),
+        (   memberchk(File, Files)
+        ->  send(G, report, status, '%s: already in graph', Label)
+        ;   send(G, report, status, 'Add %s to graph', Label)
         )
     ;   send(Obj, instance_of, xref_directory_text)
     ->  get(Obj, path, Path),
@@ -594,140 +815,25 @@ preview_drop(G, Obj:object*, Pos:point) :->
 
 :- pce_end_class(xref_depgraph).
 
-:- pce_begin_class(xref_file_graph_node, xref_file_text).
+%!  callables_popup(+ExportFile, +ImportFile, +Callables, -Popup) is det.
+%!  fill_callables_popup(+Popup, +ExportFile, +ImportFile, +Callables) is det.
+%
+%   Popup shows the predicates Callables that ImportFile imports from
+%   ExportFile.  Each has a sub menu to edit its definition or the
+%   predicates in ImportFile that call it.
 
-:- send(@class, handle, handle(w/2, 0, link, north)).
-:- send(@class, handle, handle(w, h/2, link, west)).
-:- send(@class, handle, handle(w/2, h, link, south)).
-:- send(@class, handle, handle(0, h/2, link, east)).
+callables_popup(ExportFile, ImportFile, Callables, P) :-
+    new(P, popup(called_by)),
+    fill_callables_popup(P, ExportFile, ImportFile, Callables).
 
-class_variable(background, colour, xref_node_background,
-               "Default background colour").
-class_variable(colour,     colour, xref_node_foreground,
-               "Default colour").
-class_variable(font,       font,   bold,   "Default font").
-
-initialise(N, File:name) :->
-    send_super(N, initialise, File),
-    get(N, class_variable_value, background, BG),
-    get(N, class_variable_value, colour, FG),
-    get(N, class_variable_value, font, Font),
-    send(N, font, Font),
-    send(N, background, BG),
-    send(N, colour, FG).
-
-create_export_links(N, Add:[bool]) :->
-    "Create the export links to other files"::
-    get(N, path, Exporter),
-    forall(export_link(Exporter, Importer, Callables),
-           create_export_link(N, Add, Importer, Callables)).
-
-create_export_link(From, Add, Importer, Callables) :-
-    (   get(From?device, node, Importer, Add, INode)
-    ->  send(From, link, INode, Callables)
-    ;   true
-    ).
-
-create_import_links(N, Add:[bool]) :->
-    "Create the import links from other files"::
-    get(N, path, Importer),
-    forall(export_link(Exporter, Importer, Callables),
-           create_import_link(N, Add, Exporter, Callables)).
-
-create_import_link(From, Add, Importer, Callables) :-
-    (   get(From?device, node, Importer, Add, INode)
-    ->  send(INode, link, From, Callables)
-    ;   true
-    ).
-
-link(N, INode:xref_file_graph_node, Callables:prolog) :->
-    "Create export link to INode"::
-    (   get(N, connections, INode, CList),
-        get(CList, find, @arg1?from == N, C)
-    ->  send(C, callables, Callables)
-    ;   new(L, xref_export_connection(N, INode, Callables)),
-        send(L, hide)
-    ).
-
-:- pce_global(@xref_file_graph_node_recogniser,
-              make_xref_file_graph_node_recogniser).
-
-make_xref_file_graph_node_recogniser(G) :-
-    new(G, move_gesture(left, '')).
-
-event(N, Ev:event) :->
-    "Add moving (overrule supreclass"::
-    (   send(@xref_file_graph_node_recogniser, event, Ev)
-    ->  true
-    ;   send_super(N, event, Ev)
-    ).
-
-popup(N, Popup:popup) :<-
-    get_super(N, popup, Popup),
-    send_list(Popup, append,
-              [ gap,
-                menu_item(show_exports,
-                          message(@arg1, show_import_exports, export)),
-                menu_item(show_imports,
-                          message(@arg1, show_import_exports, import)),
-                gap,
-                menu_item(hide,
-                          message(@arg1, destroy))
-              ]).
-
-show_import_exports(N, Which:{import,export}) :->
-    "Show who I'm exporting to"::
-    get(N, device, G),
-    layout_new(G,
-               (   (   Which == export
-                   ->  send(N, create_export_links, @on)
-                   ;   send(N, create_import_links, @on)
-                   ),
-                   send(G, update_links)
-               )).
-
-layout_new(G, Goal) :-
-    get(G?graphicals, find_all,
-        message(@arg1, instance_of, xref_file_graph_node), Nodes0),
-    Goal,
-    get(G?graphicals, find_all,
-        message(@arg1, instance_of, xref_file_graph_node), Nodes),
-    send(Nodes, subtract, Nodes0),
-    (   send(Nodes, empty)
-    ->  send(G, report, status, 'No nodes added')
-    ;   send(G, layout, Nodes),
-        get(Nodes, size, Size),
-        send(G, report, status, '%d nodes added', Size)
-    ).
-
-:- pce_end_class(xref_file_graph_node).
-
-:- pce_begin_class(xref_export_connection, tagged_connection).
-
-variable(callables, prolog, get, "Callables in Import/export link").
-
-initialise(C, From:xref_file_graph_node, To:xref_file_graph_node,
-           Callables:prolog) :->
-    send_super(C, initialise, From, To),
-    send(C, arrows, second),
-    send(C, slot, callables, Callables),
-    length(Callables, N),
-    send(C, tag, xref_export_connection_tag(C, N)).
-
-callables(C, Callables:prolog) :->
-    send(C, slot, callables, Callables). % TBD: update tag?
-
-called_by_popup(Conn, P:popup) :<-
-    "Create popup to show relating predicates"::
-    new(P, popup(called_by, message(Conn, edit_callable, @arg1))),
-    get(Conn, callables, Callables),
-    get(Conn?from, path, ExportFile),
-    get(Conn?to, path, ImportFile),
+fill_callables_popup(P, ExportFile, ImportFile, Callables) :-
+    send(P, message,
+         message(@prolog, edit_io_callable, ExportFile, ImportFile, @arg1)),
     sort_callables(Callables, Sorted),
     forall(member(C, Sorted),
            append_io_callable(P, ImportFile, ExportFile, C)).
 
-%!  append_io_callable(+Popup, -ImportFile, +Callable)
+%!  append_io_callable(+Popup, +ImportFile, +ExportFile, +Callable)
 
 append_io_callable(P, ImportFile, ExportFile, Callable) :-
     callable_to_label(Callable, Label),
@@ -744,39 +850,13 @@ append_io_callable(P, ImportFile, ExportFile, Callable) :-
            ( callable_to_label(C, CLabel),
              send(P2, append, menu_item(prolog(C), @default, CLabel)))).
 
-edit_callable(C, Callable:prolog) :->
-    "Edit definition or callers"::
+:- public edit_io_callable/3.
+
+edit_io_callable(ExportFile, ImportFile, Callable) :-
     (   Callable = '<definition>'(Def)
-    ->  get(C?from, path, ExportFile),
-        edit_callable(Def, ExportFile)
-    ;   get(C?to, path, ImportFile),
-        edit_callable(Callable, ImportFile)
+    ->  edit_callable(Def, ExportFile)
+    ;   edit_callable(Callable, ImportFile)
     ).
-
-:- pce_end_class(xref_export_connection).
-
-
-:- pce_begin_class(xref_export_connection_tag, text,
-                   "Text showing import/export count").
-
-variable(connection, xref_export_connection, get, "Related connection").
-
-initialise(Tag, C:xref_export_connection, N:int) :->
-    send(Tag, slot, connection, C),
-    send_super(Tag, initialise, string('(%d)', N)),
-    send(Tag, colour, dodger_blue),
-    send(Tag, underline, @on).
-
-:- pce_global(@xref_export_connection_tag_recogniser,
-              new(popup_gesture(@receiver?connection?called_by_popup, left))).
-
-event(Tag, Ev:event) :->
-    (   send_super(Tag, event, Ev)
-    ->  true
-    ;   send(@xref_export_connection_tag_recogniser, event, Ev)
-    ).
-
-:- pce_end_class(xref_export_connection_tag).
 
 
 
@@ -956,7 +1036,7 @@ select_node(Tree, File:name) :->
     "User selected a node"::
     (   exists_file(File),
         xref_tool(Tree, Tool)
-    ->  send(Tool, file_info, File)
+    ->  send(Tool, file_details, File)
     ;   true
     ).
 
@@ -1124,7 +1204,7 @@ initialise(FN, File:name) :->
     send_super(FN, initialise, new(T, xref_file_text(Path)), Path),
     file_base_name(File, Base),
     send(FN, slot, base_name, Base),
-    send(T, default_action, info).
+    send(T, default_action, details).
 
 basename(FN, BaseName:name) :<-
     "Get basename of the file for sorting"::
@@ -1632,9 +1712,29 @@ popup(_, Popup:popup) :<-
     new(Popup, popup),
     send_list(Popup, append,
               [ menu_item(edit, message(@arg1, edit)),
-                menu_item(info, message(@arg1, info)),
-                menu_item(generate_module_header, message(@arg1, header))
+                menu_item(details, message(@arg1, details)),
+                gap,
+                menu_item(generate_module_header, message(@arg1, header),
+                          condition := message(@arg1, non_module_file)),
+                menu_item(add_module_header,
+                          message(@arg1, add_module_header),
+                          condition := message(@arg1, non_module_file))
               ]).
+
+non_module_file(T) :->
+    "True if my file is not a module file"::
+    get(T, path, Path),
+    (   xref_tool(T, Tool)
+    ->  send(Tool, xref_file, Path)
+    ;   true
+    ),
+    \+ xref_module(Path, _).
+
+add_module_header(T) :->
+    "Add a module header to my file"::
+    get(T, path, Path),
+    xref_tool(T, Tool),
+    send(Tool, add_module_headers, chain(Path)).
 
 event(T, Ev:event) :->
     (   send_super(T, event, Ev)
@@ -1659,10 +1759,11 @@ edit(T) :->
     get(T, path, Path),
     auto_call(edit(file(Path))).
 
-info(T) :->
+details(T) :->
+    "Show the details of my file"::
     get(T, path, Path),
     xref_tool(T, Tool),
-    send(Tool, file_info, Path).
+    send(Tool, file_details, Path).
 
 header(T) :->
     get(T, path, Path),
@@ -1710,7 +1811,29 @@ files(DT, Files:chain) :<-
 make_xref_directory_text_recogniser(G) :-
     new(D, drag_and_drop_gesture(left)),
     send(D, cursor, @default),
-    new(G, handler_group(D, @arm_recogniser)).
+    new(P, popup_gesture(@arg1?popup)),
+    new(G, handler_group(D, P, @arm_recogniser)).
+
+popup(_, Popup:popup) :<-
+    "Popup on a directory"::
+    new(Popup, popup),
+    send_list(Popup, append,
+              [ menu_item(show_dependencies,
+                          message(@arg1, show_dependencies)),
+                menu_item(add_module_headers,
+                          message(@arg1, add_module_headers))
+              ]).
+
+show_dependencies(T) :->
+    "Show the dependencies of the files in the directory"::
+    xref_tool(T, Tool),
+    send(Tool, drop_workspace, T).
+
+add_module_headers(T) :->
+    "Add a module header to the non-module files in the directory"::
+    get(T, files, Files),
+    xref_tool(T, Tool),
+    send(Tool, add_module_headers, Files).
 
 event(T, Ev:event) :->
     (   send_super(T, event, Ev)
@@ -1980,6 +2103,22 @@ short_file_name_to_atom(Term, Atom) :-
     term_to_atom(Term, Atom).
 
 
+%!  dep_source(?Src)
+%
+%   Generate all sources for the dependecy graph one-by-one.
+
+dep_source(Src) :-
+    source_file(Src),
+    exists_file(Src),
+    (   setting(hide_system_files, true)
+    ->  \+ library_file(Src)
+    ;   true
+    ),
+    (   setting(hide_config_files, true)
+    ->  \+ config_file(Src)
+    ;   true
+    ).
+
 %!  library_file(+Path)
 %
 %   True if Path comes from the Prolog tree and must be considered a
@@ -1989,23 +2128,44 @@ library_file(Path) :-
     current_prolog_flag(home, Home),
     sub_atom(Path, 0, _, _, Home).
 
-%!  profile_file(+Path)
+%!  config_file(+Path) is semidet.
 %
-%   True if path is a personalisation file.  This is a bit hairy.
+%   True if Path is a configuration file of the user: a file in one of
+%   the directories of the aliases `app_config`, `user_app_config` and
+%   `user_profile`, such as `init.pl` or the PceEmacs init file, or a
+%   profile file such as `.swiplrc` in the home directory.
 
-profile_file(Path) :-
+config_file(Path) :-
+    config_dir(Dir),
+    atom_concat(Dir, /, Prefix),
+    sub_atom(Path, 0, _, _, Prefix),
+    !.
+config_file(Path) :-
     file_name_on_path(Path, user_profile(File)),
     known_profile_file(File).
-profile_file(Path) :-                   % e.g., the PceEmacs init file
-    file_name_on_path(Path, Spec),
-    Spec =.. [Alias, File],
-    memberchk(Alias, [app_config, user_app_config]),
-    sub_atom(File, 0, _, _, 'xpce/emacs/').
+
+%   config_dir(-Dir) is nondet.
+%
+%   Dir is a directory that holds configuration files.  If an alias
+%   resolves to the home directory, as `user_profile` may, it does not
+%   count: not all files below it are configuration files.
+
+config_dir(Dir) :-
+    expand_file_name(~, [Home0]),
+    absolute_file_name(Home0, Home),
+    member(Alias, [app_config, user_app_config, user_profile]),
+    Spec =.. [Alias, '.'],
+    absolute_file_name(Spec, Dir,
+                       [ file_type(directory),
+                         solutions(all),
+                         file_errors(fail)
+                       ]),
+    Dir \== Home.
 
 known_profile_file('.swiplrc').
 known_profile_file('swipl.ini').
 known_profile_file('.pceemacsrc').
-known_profile_file(File) :-
+known_profile_file(File) :-             % old location of the PceEmacs init
     sub_atom(File, 0, _, _, 'lib/xpce/emacs').
 
 %!  sort_files(+Files, -Sorted)
@@ -2588,6 +2748,115 @@ cancel(D) :->
     send(D, destroy).
 
 :- pce_end_class(xref_disambiguate_import_dialog).
+
+is_module_file(File) :-
+    xref_module(File, _).
+
+%!  module_header_text(+File, -Header:string) is det.
+%
+%   Header is the module header for the non-module file File: the
+%   module declaration and the imports it needs, as shown by the header
+%   workspace.
+
+module_header_text(File, Header) :-
+    xref_file_exports(File, Export),
+    xref_file_imports(File, Imports),
+    with_output_to(string(Header),
+                   forall(member(Decl, [Export|Imports]),
+                          portray_clause(Decl))).
+
+%!  add_header_to_file(+File, +Header) is det.
+%
+%   Insert Header into File, below the comment the file starts with.
+
+add_header_to_file(File, Header) :-
+    read_file_to_string(File, Text, [encoding(utf8)]),
+    insert_module_header(Text, Header, New),
+    setup_call_cleanup(
+        open(File, write, Out, [encoding(utf8)]),
+        write(Out, New),
+        close(Out)).
+
+%!  insert_module_header(+Text, +Header, -NewText) is det.
+%
+%   NewText is Text with Header inserted below the comment Text starts
+%   with, if any, separated by blank lines.  The comment is a block
+%   comment or a sequence of lines that start with `%`, optionally
+%   after a `#!` line.
+
+insert_module_header(Text, Header, New) :-
+    header_insert_point(Text, Pos),
+    sub_string(Text, 0, Pos, _, Before),
+    sub_string(Text, Pos, _, 0, After0),
+    strip_leading_newlines(After0, After),
+    (   Before == ""
+    ->  Pre = ""
+    ;   Pre = "\n"
+    ),
+    atomics_to_string([Before, Pre, Header, "\n", After], New).
+
+header_insert_point(Text, Pos) :-
+    string_codes(Text, Codes),
+    phrase(header_comment(Len), Codes, _),
+    !,
+    Pos = Len.
+
+header_comment(Len) -->
+    shebang(L0),
+    comment_block(L1),
+    { Len is L0+L1 }.
+
+shebang(Len) -->
+    "#!",
+    !,
+    rest_of_line(L),
+    { Len is L+2 }.
+shebang(0) --> [].
+
+comment_block(Len) -->
+    "/*",
+    !,
+    block_end(L0),
+    rest_of_line(L1),
+    { Len is 2+L0+L1 }.
+comment_block(Len) -->
+    percent_lines(Len).
+
+block_end(2) -->
+    "*/",
+    !.
+block_end(Len) -->
+    [_],
+    block_end(L0),
+    { Len is L0+1 }.
+
+percent_lines(Len) -->
+    "%",
+    !,
+    rest_of_line(L0),
+    percent_lines(L1),
+    { Len is 1+L0+L1 }.
+percent_lines(0) --> [].
+
+%   rest_of_line(-Len)// skips to and including the end of the line.
+
+rest_of_line(Len) -->
+    "\n",
+    !,
+    { Len = 1 }.
+rest_of_line(Len) -->
+    [_],
+    !,
+    rest_of_line(L0),
+    { Len is L0+1 }.
+rest_of_line(0) --> [].
+
+strip_leading_newlines(S0, S) :-
+    (   sub_string(S0, 0, 1, _, "\n")
+    ->  sub_string(S0, 1, _, 0, S1),
+        strip_leading_newlines(S1, S)
+    ;   S = S0
+    ).
 
 %!  xref_file_exports(+File, -Exports)
 %

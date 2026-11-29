@@ -1451,7 +1451,7 @@ test(the_browsers_are_reached_through_the_pane,
 
 test(and_so_are_the_workspaces, true(Class == prolog_file_info)) :-
     xref(F),
-    get(F, workspace, file_info, @on, @on, WS),
+    get(F, workspace, file_details, @on, @on, WS),
     get(WS, class_name, Class).
 
 %       A graphical deep in the tool used to reach it with <-frame.

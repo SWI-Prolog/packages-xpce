@@ -40,6 +40,7 @@
 :- use_module(library(xdot), []).
 :- use_module(library(option), [option/2, option/3, merge_options/3]).
 :- use_module(library(lists), [append/3]).
+:- use_module(library(apply), [exclude/3]).
 :- use_module(library(dcg/basics), [atom//1, number//1]).
 
 /** <module> Show a graph described by graphviz attributes
@@ -68,8 +69,10 @@ to graphviz:
 
   - Nodes: `label`, `tooltip`, `shape` (`box` or `ellipse`), `style`
     (a comma-separated list of `filled`, `rounded`, `dashed` and
-    `bold`), `color`, `fillcolor`, `fontcolor`, `penwidth` and
-    `fontname` (bold if it contains `Bold`).
+    `bold`), `color`, `fillcolor`, `fontcolor`, `penwidth`, `fontname`
+    (bold if it contains `Bold`) and `pos=point(X,Y)`, which keeps the
+    node at that place with the engines that allow for it (see
+    graphviz_layout/3).
   - Edges: `label`, `tooltip`, `color`, `fontcolor`, `penwidth` and
     `style` (`dashed`).
   - Clusters: `label`, `tooltip`, `color`, `penwidth` and `style`
@@ -111,13 +114,16 @@ dot_defaults(What, Attrs) -->
 dot_items([]) --> [].
 dot_items([H|T]) --> dot_item(H), dot_items(T).
 
-dot_item(node(Id, Attrs)) -->
+dot_item(node(Id, Attrs0)) -->
+    { exclude(is_pos, Attrs0, Attrs) },  % only for graphicals
     "  ", dot_id(Id), " [", dot_attrs(Attrs), "];\n".
 dot_item(cluster(Id, Attrs, Items)) -->
     "  subgraph ", dot_id(Id), " {\n",
     dot_cluster_attrs(Attrs),
     dot_items(Items),
     "  }\n".
+
+is_pos(pos=_).
 
 dot_cluster_attrs([]) --> [].
 dot_cluster_attrs([Name=Value|T]) -->
@@ -220,6 +226,10 @@ item_graphicals(F, Cluster, NDefs, cluster(Id, Attrs, Items)) :-
 
 node_graphical(Id, Attrs, Node) :-
     new(Node, graphviz_node(Id)),
+    (   option(pos(Pos), Attrs)         % keep the node here
+    ->  send(Node, graphviz_attributes, [pos=Pos])
+    ;   true
+    ),
     option(label(Label), Attrs, Id),
     option(fontcolor(FontColour), Attrs, black),
     option(color(PenColour), Attrs, black),
