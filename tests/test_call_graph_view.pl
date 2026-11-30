@@ -45,6 +45,7 @@
 :- use_module(library(swi/pce_call_graph)).
 :- use_module(library(settings)).
 :- use_module(library(predicate_options)).
+:- use_module(library(readutil), []).    % test(foreign_node)
 
 test_call_graph_view :-
     run_tests([ call_graph_view
@@ -89,6 +90,10 @@ set_level(X) :- set_setting(test_level, X).
 :- predicate_options(opt/2, 2, [verbose(boolean)]).
 opt(_, _).
 
+% Declarations of library(qpforeign) are hidden.
+foreign_resource(test_resource, [c_twice]).
+foreign(c_twice, c, twice(+integer, [-integer])).
+
 model(Model) :-
     call_graph_model([module(test_call_graph_view)], [], Model).
 
@@ -124,6 +129,30 @@ test(dynamic_node, [Colour, Status, Asserted, Called] ==
     memberchk("Status"-Status, Pairs),
     memberchk("Asserted by"-Asserted, Pairs),
     memberchk("Called by"-Called, Pairs).
+test(qp_hidden, Hidden == []) :-
+    model(Model),
+    findall(N/A, ( member(test_call_graph_view:N/A, Model.vertices),
+                   memberchk(N, [foreign, foreign_resource])
+                 ), Hidden).
+test(qp_c_function, F == c_twice) :-
+    pce_call_graph:qp_c_function(test_call_graph_view:twice/2, F).
+test(foreign_node, [ condition(predicate_property(
+                                   read_util:read_line_to_codes(_,_),
+                                   foreign)),
+                     [Colour, Status] == [C, "Foreign"]
+                   ]) :-
+    pce_call_graph:foreign_colour(C),
+    module_property(read_util, file(File)),
+    call_graph_model([files(File)], [], Model),
+    call_graph_term(Model, structure, -, [],
+                    ids(Ids, graph(_, Items, _))),
+    memberchk(Id-(read_util:read_line_to_codes/2), Ids),
+    once(sub_item(Items, node(Id, Attrs))),
+    memberchk(color=Colour, Attrs),
+    memberchk(tooltip=tip(PI, Rows), Attrs),
+    pce_call_graph:tip_content(Model, PI, Rows, tip(_, _, Pairs, _)),
+    memberchk("Status"-Status0, Pairs),
+    split_string(Status0, "\n", "", [Status|_]).
 test(db_edge, [Label, Style] == ["\u00b1", dashed]) :-
     term(structure, -, Ids, _, Edges),
     node_id(Ids, put/1, Put),

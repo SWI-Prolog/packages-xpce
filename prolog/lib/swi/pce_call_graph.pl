@@ -101,7 +101,8 @@ tabled predicates are ellipses and predicates that auto_table/0 would
 table are coloured.  Dynamic predicates have the outline colour that
 PceEmacs uses for calls to them, and dashed edges in this colour show
 which predicates assert (`+`), retract (`−`) or both (`±`) their
-clauses.  Calls that take part in left recursion are red.
+clauses.  Foreign predicates have the PceEmacs colour for calls to
+foreign predicates.  Calls that take part in left recursion are red.
 Calls that a cut can prune are marked with `!`: if a predicate in the
 SCC is tabled, such a cut raises an error.  Clicking a predicate shows
 the graph around it and dragging it moves it.  The popup allows editing
@@ -152,6 +153,15 @@ its file.
 %       As for graphviz_graph_display/2.
 
 hide_predicate(predicate_options:option_decl/3).
+hide_predicate(M:foreign/3) :-          % library(qpforeign) declarations
+    qp_foreign_module(M).
+hide_predicate(M:foreign_resource/2) :-
+    qp_foreign_module(M).
+
+qp_foreign_module(M) :-
+    atom(M),
+    current_predicate(M:foreign_resource/2),
+    \+ predicate_property(M:foreign_resource(_,_), imported_from(_)).
 
 data_clause(settings:current_setting/6,
             current_setting(Name, Module, _Type, _Default, _Comment, _Src),
@@ -311,13 +321,15 @@ call_graph_model(Scope, Options, Model) :-
     external_calls(Graph.external, External, ExternalCalls),
     exported(Graph.vertices, Exported),
     dynamic_preds(Graph.vertices, Dynamic),
+    foreign_preds(Graph.vertices, Foreign),
     db_updates(Graph.external, Dynamic, DB),
     Model = call_graph_model{scope:Scope, home:Home, callers:Callers,
                              callees:Callees, calls:Calls, sccs:SCCs,
                              scc_of:SCCOf, selected:Selected,
                              vertices:Graph.vertices, external:External,
                              external_calls:ExternalCalls,
-                             exported:Exported, dynamic:Dynamic, db:DB,
+                             exported:Exported, dynamic:Dynamic,
+                             foreign:Foreign, db:DB,
                              data:Data, data_calls:DataCalls}.
 
 %   data_nodes(+Scope, -Nodes)
@@ -397,6 +409,31 @@ dynamic_preds(Vertices, Dynamic) :-
             ), Pairs),
     list_to_assoc(Pairs, Dynamic).
 
+%   foreign_preds(+Vertices, -Foreign)
+%
+%   Foreign is an assoc holding the foreign predicates of Vertices.
+
+foreign_preds(Vertices, Foreign) :-
+    findall(PI-true,
+            ( member(PI, Vertices),
+              PI = M:Name/Arity,
+              functor(Head, Name, Arity),
+              predicate_property(M:Head, foreign)
+            ), Pairs),
+    list_to_assoc(Pairs, Foreign).
+
+%   qp_c_function(+PI, -Function) is semidet.
+%
+%   Function is the C function that implements the foreign predicate
+%   PI according to the foreign/3 declarations of library(qpforeign).
+
+qp_c_function(M:Name/Arity, Function) :-
+    qp_foreign_module(M),
+    current_predicate(M:foreign/3),
+    functor(Head, Name, Arity),
+    catch(M:foreign(Function, _, Head), _, fail),
+    !.
+
 %   db_updates(+External, +Dynamic, -Updates)
 %
 %   Updates is a list db(From, To, Kind, Lines): From asserts (Kind is
@@ -457,19 +494,26 @@ clause_head((Head0:-_), M, Head) :-
 clause_head(Head, M, M:Head).
 
 %   dynamic_colour(-Colour)
+%   foreign_colour(-Colour)
 %
-%   Colour is the colour PceEmacs uses for calls to dynamic predicates
-%   as #RRGGBB.
+%   Colour is the colour PceEmacs uses for calls to dynamic or foreign
+%   predicates as #RRGGBB.
 
 dynamic_colour(Hex) :-
-    (   catch(syntax_colour(goal(dynamic(_), _), Attrs), _, fail),
+    goal_colour(dynamic(_), magenta, Hex).
+
+foreign_colour(Hex) :-
+    goal_colour(foreign(_), darkturquoise, Hex).
+
+goal_colour(Class, Default, Hex) :-
+    (   catch(syntax_colour(goal(Class, _), Attrs), _, fail),
         memberchk(colour(Name), Attrs)
     ->  true
-    ;   Name = magenta
+    ;   Name = Default
     ),
     (   catch(get(colour(Name), hex, Hex0), _, fail)
     ->  Hex = Hex0
-    ;   Hex = '#ff00ff'
+    ;   get(colour(Default), hex, Hex)
     ).
 
 %   drop_private(+Graph0, -Graph)
@@ -1544,7 +1588,9 @@ structure_node_attrs(Model, PI, Attrs) :-
     ;   Extra = [],
         Status = (-)
     ),
-    (   get_assoc(PI, Model.dynamic, _)
+    (   (   get_assoc(PI, Model.dynamic, _)
+        ;   get_assoc(PI, Model.foreign, _)
+        )
     ->  exclude(colour_attr, Extra, Extra1)
     ;   Extra1 = Extra
     ),
@@ -1636,6 +1682,9 @@ node_attrs(Model, PI, Focus, Attrs) :-
     (   get_assoc(PI, Model.dynamic, _)
     ->  dynamic_colour(DynColour),
         Dyn = [color=DynColour]
+    ;   get_assoc(PI, Model.foreign, _)
+    ->  foreign_colour(ForeignColour),
+        Dyn = [color=ForeignColour]
     ;   Dyn = []
     ),
     merge_attrs(Extra, Dyn, Extra1),
@@ -1703,6 +1752,12 @@ tip_row(_, PI, tabled) :-
     tabled(PI).
 tip_row(Model, PI, dynamic) :-
     get_assoc(PI, Model.dynamic, _).
+tip_row(Model, PI, foreign(Function)) :-
+    get_assoc(PI, Model.foreign, _),
+    (   qp_c_function(PI, Function)
+    ->  true
+    ;   Function = (-)
+    ).
 tip_row(Model, PI, auto_table) :-
     get_assoc(PI, Model.selected, _).
 
@@ -1729,6 +1784,7 @@ tip_content(Model, PI, Rows, tip(Title, Summary, Pairs, Note)) :-
 
 tip_pair(_, _, Rows, "Status", Text) :-
     findall(T, ( memberchk(dynamic, Rows), T = "Dynamic"
+               ; memberchk(foreign(F), Rows), foreign_text(F, T)
                ; memberchk(status(Status), Rows), status_text(Status, T)
                ), Ts),
     Ts \== [],
@@ -1810,6 +1866,10 @@ db_other(Model, in, PI, Kind, From) :-
     member(db(From, PI, Kind, _), Model.db).
 db_other(Model, out, PI, Kind, To) :-
     member(db(PI, To, Kind, _), Model.db).
+
+foreign_text(-, "Foreign") :- !.
+foreign_text(F, T) :-
+    format(string(T), 'Foreign: C function ~w()', [F]).
 
 status_text(exported, "Exported").
 status_text(hook,     "Hook: called from outside the file").
