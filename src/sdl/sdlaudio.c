@@ -85,6 +85,9 @@ static play	*plays = NULL;
 static recorder *recorders = NULL;
 static struct astream *astreams = NULL;
 static SDL_AtomicInt ticking;		/* the timer is running */
+static SDL_AtomicInt tick_halted;	/* sdl_audio_halt() was called */
+static SDL_AtomicInt in_tick;		/* media_tick() is running */
+static SDL_TimerID tick_timer;		/* the timer */
 
 #define MAX_MEDIA_SOURCES 8
 static media_source_tick media_sources[MAX_MEDIA_SOURCES];
@@ -133,23 +136,49 @@ ws_has_audio(void)
   return n > 0;
 }
 
+/* The timer runs in SDL's timer thread.  It must not push an event
+ * while SDL_Quit() shuts down the event queue: that may block it, after
+ * which SDL_Quit() waits forever for the timer thread.  Therefore
+ * sdl_audio_halt() stops the timer and waits for a running media_tick()
+ * before SDL_Quit() is called.  `in_tick` is raised before `tick_halted`
+ * is tested, so either media_tick() sees `tick_halted` or
+ * sdl_audio_halt() sees `in_tick`.
+ */
+
 static Uint32 SDLCALL
 media_tick(void *udata, SDL_TimerID id, Uint32 interval)
-{ if ( !SDL_GetAtomicInt(&ticking) )
-    return 0;
+{ Uint32 rc = 0;
 
-  SDL_Event ev;
-  SDL_zero(ev);
-  ev.type = MY_EVENT_MEDIA;
-  SDL_PushEvent(&ev);
+  SDL_AddAtomicInt(&in_tick, 1);
+  if ( SDL_GetAtomicInt(&ticking) && !SDL_GetAtomicInt(&tick_halted) )
+  { SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = MY_EVENT_MEDIA;
+    SDL_PushEvent(&ev);
+    rc = interval;
+  }
+  SDL_AddAtomicInt(&in_tick, -1);
 
-  return interval;
+  return rc;
 }
 
 void
 sdl_start_media_tick(void)
-{ if ( SDL_CompareAndSwapAtomicInt(&ticking, 0, 1) )
-    SDL_AddTimer(MEDIA_TICK_MS, media_tick, NULL);
+{ if ( !SDL_GetAtomicInt(&tick_halted) &&
+       SDL_CompareAndSwapAtomicInt(&ticking, 0, 1) )
+    tick_timer = SDL_AddTimer(MEDIA_TICK_MS, media_tick, NULL);
+}
+
+static void
+stop_media_tick(void)
+{ SDL_SetAtomicInt(&tick_halted, 1);
+  SDL_SetAtomicInt(&ticking, 0);
+  if ( tick_timer )
+  { SDL_RemoveTimer(tick_timer);
+    tick_timer = 0;
+  }
+  for(int i=0; i<1000 && SDL_GetAtomicInt(&in_tick); i++)
+    SDL_Delay(1);
 }
 
 
@@ -1594,6 +1623,7 @@ sdl_audio_halt(void)
     close_device(a);
   }
   pceMTUnlock();
+  stop_media_tick();
 }
 
 
