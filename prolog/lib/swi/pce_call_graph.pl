@@ -36,8 +36,10 @@
           [ call_graph_view/1,          % :Spec
             call_graph_view/2,          % :Spec, +Options
             call_graph_model/3,         % +Scope, +Options, -Model
-            call_graph_term/5           % +Model, +Show, +Limits, +Expanded,
+            call_graph_term/5,          % +Model, +Show, +Limits, +Expanded,
                                         % -Graph
+            predicate_tip/3,            % +Model, +PI, -Graphical
+            tip_graphical/2             % +Content, -Graphical
           ]).
 :- use_module(library(pce)).
 :- use_module(library(xdot), []).
@@ -1922,8 +1924,9 @@ fill_line(Rest, _, _, [], Rest).
 
 %!  tip_graphical(+Content, -Graphical) is det.
 %
-%   Graphical shows the tooltip Content (see tip_content/4): the title
-%   in bold, the summary, a line and the Key-Value pairs as a table.
+%   Graphical shows the tooltip Content, a term tip(Title, Summary,
+%   Pairs, Note) (see tip_content/4): the title in bold, the summary, a
+%   line and the Key-Value pairs of text as a table.
 %   The summary is wrapped to the width of the table, but at least to
 %   360 pixels.
 
@@ -2037,6 +2040,20 @@ data_tip_content(Model, Node, tip(Title, Summary, Pairs, "")) :-
             ), Uses),
     append(Info, Uses, Pairs).
 
+
+%!  predicate_tip(+Model, +PI, -Tip) is semidet.
+%
+%   Tip is the tooltip of the predicate PI as shown in the call graph
+%   of Model: a graphical that holds the PlDoc summary of PI and a
+%   table with its status, callers and callees.  Fails if PI is not a
+%   predicate of Model.
+
+predicate_tip(Model, PI, Tip) :-
+    memberchk(PI, Model.vertices),
+    structure_node_attrs(Model, PI, Attrs),
+    memberchk(tooltip=tip(PI, Rows), Attrs),
+    tip_content(Model, PI, Rows, Content),
+    tip_graphical(Content, Tip).
 
 make_tip(W, PI, Rows, Tip) :-
     get(W, model, Model),

@@ -327,7 +327,7 @@ label_at(Tab, X, Y) :-
 
 :- pce_extend_class(list_browser).
 
-help_message(LB, What:{tag,summary}, Ev:[event], Msg:string) :<-
+help_message(LB, What:{tag,summary}, Ev:[event], Msg:'string|graphical') :<-
     "Fetch the help message of the item below the pointer"::
     (   Ev \== @default,
         get(LB, dict_item, Ev, Item),

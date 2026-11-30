@@ -64,8 +64,12 @@
 :- use_module(find_file).
 :- use_module(xdot, []).
 :- use_module(graphviz_graph, [graphviz_graph_display/2]).
-:- use_module(swi/pce_call_graph, [call_graph_model/3]).
-:- autoload(library(apply), [foldl/4, maplist/3, exclude/3]).
+:- use_module(swi/pce_call_graph,
+              [call_graph_model/3, predicate_tip/3, tip_graphical/2]).
+:- autoload(library(apply),
+            [foldl/4, foldl/5, maplist/3, maplist/4, exclude/3]).
+:- autoload(library(pairs), [group_pairs_by_key/2]).
+:- autoload(library(varnumbers), [varnumbers/2]).
 :- pce_global(@finder, new(finder)).
 :- autoload(library(readutil), [read_file_to_string/3]).
 :- use_module(tabular).
@@ -357,6 +361,12 @@ file_structure(F, File:name, View:[{structure,overview,sccs}]) :->
     "Show the call graph of File"::
     get(F, workspace, structure, @on, @on, Window),
     send(Window, file, File, View).
+
+predicate_graph(F, File:name, PI:prolog) :->
+    "Show the callers and callees of PI in the call graph of File"::
+    get(F, workspace, structure, @on, @on, Window),
+    send(Window, file, File, structure),
+    send(Window, show_focus, PI).
 
 file_details(F, File:name) :->
     "Show the details of File"::
@@ -1024,10 +1034,16 @@ resize(D) :->
     send(D, layout, D?visible?size).
 
 filter_file_name(D, Filter:regex*) :->
-    "Only show files whose name matches Filter"::
+    "Only show files or predicates whose name matches Filter"::
     xref_tool(D, Tool),
+    get(Tool, browser, predicates, PL),
+    send(PL, filter_predicates, Filter),
     get(Tool, browser, files, Tree),
-    send(Tree, filter_file_name, Filter).
+    (   tabbed(Tool, browsers, Tabs),
+        get(Tabs, current, PL)
+    ->  true
+    ;   send(Tree, filter_file_name, Filter)
+    ).
 
 :- pce_end_class(xref_filter_dialog).
 
@@ -2074,44 +2090,195 @@ margin(T, Width:int*, How:[{wrap,wrap_fixed_width,clip}]) :->
                  *******************************/
 
 :- pce_begin_class(xref_predicate_browser, browser,
-                 "Show loaded files").
+                 "Show the predicates of the loaded files").
+
+variable(items,  prolog,       get, "List of item(Label, Callable, Class, File)").
+variable(filter, regex*,       get, "Only show predicates that match").
+variable(models, prolog,       get, "Call graph models File-Model").
+
+class_variable(undefined_colour, colour, red,
+               "Colour of predicates that are called but not defined").
 
 initialise(PL) :->
     send_super(PL, initialise),
+    send(PL, slot, items, []),
+    send(PL, slot, models, []),
+    get(PL, class_variable_value, undefined_colour, Colour),
+    send(PL, style, undefined, style(colour := Colour)),
     send(PL, popup, new(P, popup)),
+    Defined = (@arg1?class == defined),
     send_list(P, append,
-              [ menu_item(edit, message(@arg1, edit))
+              [ menu_item(edit, message(@arg1, edit)),
+                menu_item(focus, message(PL, focus, @arg1),
+                          'Show callers and callees',
+                          condition := Defined),
+                menu_item(file_details, message(PL, file_details, @arg1),
+                          'File details'),
+                menu_item(summary, message(PL, file_summary, @arg1),
+                          'File call graph summary')
               ]).
 
 update(PL) :->
+    "Collect the predicates of the files and show them"::
+    findall(Key-item(Callable, defined, File),
+            ( defined(File, Callable0),
+              \+ library_file(File),
+              item_callable(Callable0, Callable, Key)
+            ), Defined),
+    findall(Key-item(Callable, undefined, File),
+            ( xref_current_source(File),
+              atom(File),
+              \+ library_file(File),
+              undefined(File, Callable0),
+              item_callable(Callable0, Callable, Key)
+            ), Undefined),
+    append(Defined, Undefined, Items0),
+    sort(Items0, Items1),               % a predicate once per file
+    maplist(item_goal, Items1, Items2),
+    labelled_items(Items2, Items),
+    send(PL, slot, items, Items),
+    send(PL, slot, models, []),
+    send(PL, show_items).
+
+show_items(PL) :->
+    "Show the items that match the filter"::
     send(PL, clear),
-    forall((defined(File, Callable), atom(File), \+ library_file(File)),
-           send(PL, append, Callable, @default, File)),
-    forall((xref_current_source(File), atom(File), \+library_file(File)),
-           forall(undefined(File, Callable),
-                  send(PL, append, Callable, undefined, File))),
+    get(PL, items, Items),
+    get(PL, filter, Filter),
+    forall(( member(item(Label, Callable, Class, File), Items),
+             (   Filter == @nil
+             ->  true
+             ;   send(Filter, search, Label)
+             )
+           ),
+           send_super(PL, append,
+                      xref_predicate_dict_item(Label, Callable,
+                                               Class, File))),
     send(PL, sort).
 
-append(PL, Callable:prolog, Class:[name], File:[name]) :->
-    send_super(PL, append, xref_predicate_dict_item(Callable, Class, File)).
+filter_predicates(PL, Filter:regex*) :->
+    "Only show the predicates whose label matches Filter"::
+    send(PL, slot, filter, Filter),
+    send(PL, show_items),
+    (   Filter == @nil
+    ->  true
+    ;   get(PL?dict?members, size, Count),
+        send(PL, report, status, 'Filter on predicate: %d hits', Count)
+    ).
+
+model(PL, File:name, Model:prolog) :<-
+    "Call graph model of File, cached until the next ->update"::
+    get(PL, models, Models),
+    (   memberchk(File-Model0, Models)
+    ->  Model = Model0
+    ;   catch(call_graph_model([files(File)], [auto_table(false)], Model),
+              _, fail)
+    ->  send(PL, slot, models, [File-Model|Models])
+    ;   Model = (-),
+        send(PL, slot, models, [File-Model|Models])
+    ).
+
+focus(PL, Item:xref_predicate_dict_item) :->
+    "Show the callers and callees of the predicate of Item"::
+    xref_tool(PL, Tool),
+    get(Item, file, File),
+    get(Item, pi, PI),
+    send(Tool, predicate_graph, File, PI).
+
+file_details(PL, Item:xref_predicate_dict_item) :->
+    "Show the details of the file of Item"::
+    xref_tool(PL, Tool),
+    send(Tool, file_details, Item?file).
+
+file_summary(PL, Item:xref_predicate_dict_item) :->
+    "Show the call graph summary of the file of Item"::
+    xref_tool(PL, Tool),
+    send(Tool, file_structure, Item?file, overview).
 
 :- pce_end_class(xref_predicate_browser).
+
+%   item_callable(+Callable0, -Spec, -Key)
+%
+%   Spec is a ground copy of Callable0, such that sorting removes
+%   duplicates, and Key is what the item is sorted on.  item_goal/2
+%   turns Spec back into a goal.
+
+item_callable(Callable0, Spec, Key) :-
+    single_qualify(Callable0, Callable),
+    strip_module(Callable, _, Plain),
+    callable(Plain),
+    callable_to_label(Callable, Key),
+    copy_term(Callable, Spec),
+    numbervars(Spec, 0, _).
+
+item_goal(Key-item(Spec, Class, File), Key-item(Goal, Class, File)) :-
+    varnumbers(Spec, Goal).
+
+%   labelled_items(+KeyedItems, -Items)
+%
+%   Items is a list item(Label, Callable, Class, File).  The label is
+%   the name of the predicate.  If it is not unique, it is qualified
+%   with the module of the file and, if that is not unique either,
+%   followed by the name of the file.
+
+labelled_items(KeyedItems, Items) :-
+    group_pairs_by_key(KeyedItems, Grouped),
+    foldl(labelled_group, Grouped, Items, []).
+
+labelled_group(Key-[item(C, Class, File)], [item(Key, C, Class, File)|T], T) :-
+    !.
+labelled_group(_-Group, Items, Tail) :-
+    maplist(qualified_label, Group, Labels0),
+    msort(Labels0, Sorted),
+    maplist(unique_label(Sorted), Group, Labels0, Labels),
+    foldl(labelled_item, Group, Labels, Items, Tail).
+
+qualified_label(item(Callable, _, File), Label) :-
+    item_pi(Callable, File, PI),
+    term_to_atom(PI, Label).
+
+unique_label(Sorted, item(_, _, File), Label0, Label) :-
+    (   append(_, [Label0,Label0|_], Sorted)
+    ->  file_base_name(File, Base),
+        format(atom(Label), '~w (~w)', [Label0, Base])
+    ;   Label = Label0
+    ).
+
+labelled_item(item(C, Class, File), Label, [item(Label, C, Class, File)|T], T).
+
+%   item_pi(+Callable, +File, -PI)
+%
+%   PI is the qualified predicate indicator of Callable as seen from
+%   File.
+
+item_pi(Callable, File, M:Name/Arity) :-
+    (   Callable = M0:Plain
+    ->  M = M0
+    ;   xref_module(File, M)
+    ->  Plain = Callable
+    ;   M = user,
+        Plain = Callable
+    ),
+    functor(Plain, Name, Arity).
 
 
 :- pce_begin_class(xref_predicate_dict_item, dict_item,
                    "Represent a Prolog predicate").
 
-variable(callable, prolog, get, "Callable term").
-variable(file,     name*,  get, "Origin file").
+variable(callable, prolog,                get, "Callable term").
+variable(file,     name*,                 get, "Origin file").
+variable(class,    {defined,undefined},   get, "Defined or only called").
+variable(tip,      graphical*,            none, "Tooltip, made when needed").
 
-initialise(PI, Callable0:prolog, _Class:[name], File:[name]) :->
-    "Create from callable, class and file"::
-    single_qualify(Callable0, Callable),
-    send(PI, slot, callable, Callable),
-    callable_to_label(Callable, Label),
+initialise(PI, Label:name, Callable:prolog, Class:{defined,undefined},
+           File:name) :->
+    "Create from label, callable, class and file"::
     send_super(PI, initialise, Label),
-    (   File \== @default
-    ->  send(PI, slot, file, File)
+    send(PI, slot, callable, Callable),
+    send(PI, slot, class, Class),
+    send(PI, slot, file, File),
+    (   Class == undefined
+    ->  send(PI, style, undefined)
     ;   true
     ).
 
@@ -2120,6 +2287,53 @@ edit(PI) :->
     get(PI, file, File),
     get(PI, callable, Callable),
     edit_callable(Callable, File).
+
+pi(DI, PI:prolog) :<-
+    "Qualified predicate indicator"::
+    get(DI, callable, Callable),
+    get(DI, file, File),
+    item_pi(Callable, File, PI).
+
+help_message(DI, What:{tag,summary}, Tip:graphical) :<-
+    "Tooltip: the same as in the call graph"::
+    What == tag,
+    (   get(DI, slot, tip, Tip0),
+        Tip0 \== @nil
+    ->  Tip = Tip0
+    ;   get(DI, make_tip, Tip),
+        send(DI, slot, tip, Tip)
+    ).
+
+make_tip(DI, Tip:graphical) :<-
+    "Make the tooltip"::
+    get(DI, pi, PI),
+    get(DI, file, File),
+    get(DI, class, Class),
+    get(DI, dict, Dict),
+    get(Dict, browser, PL),
+    get(PL, model, File, Model),
+    (   Class == defined,
+        Model \== (-),
+        predicate_tip(Model, PI, Tip)
+    ->  true
+    ;   file_name_on_path(File, Spec),
+        format(string(FileText), '~q', [Spec]),
+        PI = _:PlainPI,
+        format(string(Title), '~q', [PlainPI]),
+        (   Class == defined
+        ->  Pairs = ["File"-FileText]
+        ;   Pairs = ["Status"-"Not defined", "Called from"-FileText]
+        ),
+        tip_graphical(tip(Title, "", Pairs, ""), Tip)
+    ).
+
+unlink(DI) :->
+    (   get(DI, slot, tip, Tip),
+        Tip \== @nil
+    ->  free(Tip)
+    ;   true
+    ),
+    send_super(DI, unlink).
 
 :- pce_end_class(xref_predicate_dict_item).
 

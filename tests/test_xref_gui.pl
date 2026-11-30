@@ -41,6 +41,7 @@
 :- use_module(library(pce)).
 :- use_module(library(plunit)).
 :- use_module(library(pce_xref)).
+:- use_module(library(prolog_xref), [xref_source/2]).
 
 test_xref_gui :-
     run_tests([ xref_gui
@@ -393,7 +394,88 @@ test(depgraph_summary, [condition(has_dot), Shown == overview]) :-
     get(W, shown, Shown),
     free(T).
 
+test(labels, Labels == [ 'a:p/1', 'b:p/1', 'q/0', 'user:r/0 (f1.pl)',
+                         'user:r/0 (f2.pl)'
+                       ]) :-
+    Items = [ 'p/1'-item(a:p(_), defined, '/x/a.pl'),
+              'p/1'-item(b:p(_), defined, '/x/b.pl'),
+              'q/0'-item(q, defined, '/x/a.pl'),
+              'r/0'-item(user:r, defined, '/x/f1.pl'),
+              'r/0'-item(user:r, undefined, '/x/f2.pl')
+            ],
+    pce_xref_gui:labelled_items(Items, Labelled),
+    findall(L, member(item(L, _, _, _), Labelled), Labels).
+test(predicates, [Shown, Filtered] == [true, ['tip_callee/0']]) :-
+    predicates_tool(T, PL),
+    truth(get(PL, member, 'tip_caller/0', _), Shown),
+    send(PL, filter_predicates, regex(tip_callee)),
+    get(PL?dict?members, map, @arg1?key, Chain),
+    chain_list(Chain, Filtered),
+    free(T).
+test(filter_dialog, Shown == ['tip_callee/0']) :-
+    predicates_tool(T, PL),
+    pce_xref_gui:tabbed(T, browsers, Tabs),
+    send(Tabs, on_top, predicates),
+    get(T?members, find, @arg1?name == filter_dialog, D),
+    send(D, filter_file_name, regex(tip_callee)),
+    get(PL?dict?members, map, @arg1?key, Chain),
+    chain_list(Chain, Shown),
+    free(T).
+test(predicate_once, Labels == ['tip_dyn/1']) :-
+    predicates_tool(T, PL),
+    get(PL, items, Items),
+    findall(L, ( member(item(L, _, _, _), Items),
+                 sub_atom(L, _, _, _, tip_dyn)
+               ), Labels),
+    free(T).
+test(predicate_tip, Keys == ["Called by"]) :-
+    predicates_tool(T, PL),
+    get(PL, member, 'tip_callee/0', DI),
+    get(DI, help_message, tag, Tip),
+    send(Tip, instance_of, device),
+    get(Tip, graphicals, Grs),
+    chain_list(Grs, List),
+    findall(K, ( member(K, ["Called by", "File"]),
+                 member(Gr, List),
+                 send(Gr, instance_of, text),
+                 get(Gr, string, Str),
+                 get(Str, value, V),
+                 atom_string(V, K)
+               ), Keys),
+    free(T).
+test(predicate_focus, [condition(has_dot), Shown == focus(test_xref_gui:tip_callee/0)]) :-
+    predicates_tool(T, PL),
+    get(PL, member, 'tip_callee/0', DI),
+    send(PL, focus, DI),
+    pce_xref_gui:tabbed(T, workspaces, WTabs),
+    get(WTabs, member, structure, W),
+    get(W, shown, Shown),
+    free(T).
+
+predicates_tool(T, PL) :-
+    module_property(test_xref_gui, file(File)),
+    xref_source(File, [silent(true)]),
+    new(T, xref_tool),
+    get(T, browser, predicates, PL),
+    send(PL, update).
+
+truth(Goal, Truth) :-
+    (   call(Goal)
+    ->  Truth = true
+    ;   Truth = false
+    ).
+
 has_dot :-
     absolute_file_name(path(dot), _, [access(execute), file_errors(fail)]).
 
 :- end_tests(xref_gui).
+
+% A predicate and its caller for the tests of the predicate browser.
+
+tip_caller :- tip_callee.
+tip_callee.
+
+% xref_defined/3 reports tip_dyn/1 twice: dynamic and with a clause.
+
+:- dynamic tip_dyn/1.
+tip_dyn(1).
