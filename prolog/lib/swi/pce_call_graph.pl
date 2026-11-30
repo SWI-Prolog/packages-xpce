@@ -2195,7 +2195,7 @@ initialise(W) :->
                           'Show callers and callees',
                           condition := message(W, is_pred, @arg1)),
                 menu_item(edit, message(W, edit, @arg1),
-                          condition := message(W, is_pred, @arg1)),
+                          condition := message(W, can_edit, @arg1)),
                 menu_item(info, message(W, info, @arg1),
                           'Predicate properties',
                           condition := message(W, is_pred, @arg1)),
@@ -2221,7 +2221,10 @@ initialise(W) :->
     get(W, export_popup, Export),
     send(BP, update_message, message(W, update_background_popup, BP)),
     send_list(BP, append,
-              [ menu_item(modules,
+              [ menu_item(edit_file, message(W, edit_file), 'Edit',
+                          condition := message(W, has_file),
+                          end_group := @on),
+                menu_item(modules,
                           message(W, show_modules, W?show_modules?negate),
                           condition := message(@prolog, structure_view, W)),
                 menu_item(utilities,
@@ -2682,10 +2685,43 @@ dominated(Children, P, D) :-
     ).
 
 edit(W, Node:xdot_node) :->
-    "Edit the predicate of Node"::
-    get(W, node, Node, PI),
-    new(PP, prolog_predicate(PI)),
-    send(PP, edit).
+    "Edit the predicate or the module file of Node"::
+    get(W, node, Node, N),
+    (   N = module(M)
+    ->  module_property(M, file(File)),
+        edit(file(File))
+    ;   new(PP, prolog_predicate(N)),
+        send(PP, edit)
+    ).
+
+can_edit(W, Node:xdot_node) :->
+    "True if Node is a predicate or a module with a file"::
+    get(W, node, Node, N),
+    (   N = _:_/_
+    ->  true
+    ;   N = module(M),
+        module_property(M, file(_))
+    ).
+
+has_file(W) :->
+    "True if the graph shows the predicates of one or more files"::
+    get(W, files, [_|_]).
+
+files(W, Files:prolog) :<-
+    "Files whose predicates are shown: of the focus or of the scope"::
+    (   get(W, shown, focus(PI))
+    ->  pi_file(PI, File),
+        Files = [File]
+    ;   get(W, model, Model),
+        is_dict(Model),
+        scope_files(Model.scope, Files0),
+        sort(Files0, Files)
+    ).
+
+edit_file(W) :->
+    "Edit the files whose predicates are shown"::
+    get(W, files, Files),
+    forall(member(File, Files), edit(file(File))).
 
 info(W, Node:xdot_node) :->
     "Show the documentation of the predicate of Node"::

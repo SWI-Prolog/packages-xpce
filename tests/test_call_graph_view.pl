@@ -538,6 +538,29 @@ test(export_menu, [Label, Items] == ['Export as', [pdf-'PDF', svg-'SVG']]) :-
                    get(T, second, L)
                  ), Items),
     free(W).
+test(edit_items, [ condition(has_dot),
+                   [Module, Pred, Files] == [true, true, [File]]
+                 ]) :-
+    module_property(test_call_graph_view, file(File)),
+    call_graph_model([files(File)], [], Model),
+    new(W, call_graph_window),
+    send(W, model, Model),
+    send(W, show, structure),
+    get(W, ids, Ids),
+    memberchk(MId-module(lists), Ids),
+    node_id(Ids, lr/1, PId),
+    get(W?xdot, member, MId, MNode),
+    get(W?xdot, member, PId, PNode),
+    truth(send(W, can_edit, MNode), Module),
+    truth(send(W, can_edit, PNode), Pred),
+    get(W, files, Files),
+    free(W).
+test(edit_menu, Label == 'Edit') :-
+    new(W, call_graph_window),
+    get(W, popup, P),
+    get(P, member, edit_file, MI),
+    get(MI, label, Label),
+    free(W).
 test(export_file_name, Names == ['g.pdf', 'g.svg', 'g.PDF', 'g.v1.svg']) :-
     findall(N, ( member(F0-Fmt, [g-pdf, 'g.svg'-svg, 'g.PDF'-pdf,
                                  'g.v1'-svg]),
