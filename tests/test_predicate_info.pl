@@ -58,7 +58,9 @@ Run with:
 :- use_module(library(prolog_predicate)).
 
 test_predicate_info :-
-    run_tests([ predicate_info ]).
+    run_tests([ predicate_info,
+                predicate_edit
+              ]).
 
 %!  info_location_text(+PI, -Frame, -Text) is det.
 %
@@ -111,3 +113,43 @@ test(edit_source_location, true(edited_buffer('lists.pl'))) :-
                        )).
 
 :- end_tests(predicate_info).
+
+
+%   Editing a predicate defined in C whose source is unknown, because
+%   the shared object has no debug information, tells so rather than
+%   failing silently.  The cache of C locations fakes the missing debug
+%   information.
+
+:- begin_tests(predicate_edit,
+               [ setup(use_module(library(readutil), []))
+               ]).
+
+test(foreign_no_source,
+     [ setup(no_c_source(read_util:read_line_to_codes/2, Saved)),
+       cleanup(restore_c_source(read_util:read_line_to_codes/2, Saved)),
+       Function == true
+     ]) :-
+    prolog_predicate:foreign_without_source(read_util:read_line_to_codes(_,_),
+                                            Description),
+    (   sub_string(Description, 0, _, _, " by ")
+    ->  Function = true
+    ;   Function = Description
+    ).
+test(foreign_source,
+     [ condition('$predicate_source_location'(read_util:read_line_to_codes(_,_),
+                                              _)),
+       fail
+     ]) :-
+    prolog_predicate:foreign_without_source(read_util:read_line_to_codes(_,_),
+                                            _).
+
+:- end_tests(predicate_edit).
+
+no_c_source(PI, Saved) :-
+    findall(C, retract('$syspreds':'$foreign_source_cache'(PI, C)), Saved),
+    assertz('$syspreds':'$foreign_source_cache'(PI, none)).
+
+restore_c_source(PI, Saved) :-
+    retractall('$syspreds':'$foreign_source_cache'(PI, _)),
+    forall(member(C, Saved),
+           assertz('$syspreds':'$foreign_source_cache'(PI, C))).

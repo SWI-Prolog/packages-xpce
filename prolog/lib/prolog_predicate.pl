@@ -201,9 +201,31 @@ source(P, Autoload:[bool], Loc:source_location) :<-
     new(Loc, source_location(File, Line)).
 
 edit(P) :->
-    "Edit the predicate"::
+    "Edit the predicate; report why if its source is unknown"::
     get(P, head, @on, Head),
-    auto_call(edit(Head)).
+    (   foreign_without_source(Head, Description)
+    ->  get(P, print_name, Name),
+        send(P, report, warning,
+             '%s is defined in C%s; its source is unknown \c
+              (no debug information?)', Name, Description)
+    ;   auto_call(edit(Head))
+    ).
+
+%   foreign_without_source(:Head, -Description) is semidet.
+%
+%   True if Head is a predicate defined in C for which edit/1 finds no
+%   location, typically because its shared object was compiled without
+%   debug information.  Description names the C function if known.
+
+foreign_without_source(Head, Description) :-
+    predicate_property(Head, foreign),
+    prolog_edit:locations(Head, []),
+    (   '$foreign_predicate_source'(Head, Source),
+        sub_string(Source, Before, _, _, "()")
+    ->  sub_string(Source, 0, Before, _, Function),
+        format(string(Description), ' by ~w()', [Function])
+    ;   Description = ""
+    ).
 
 
 autoload(P, Module:[name]) :->

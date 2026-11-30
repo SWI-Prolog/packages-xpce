@@ -74,6 +74,7 @@
 :- autoload(library(readutil), [read_file_to_string/3]).
 :- use_module(tabular).
 :- use_module(pce_filter_item, []).
+:- use_module(prolog_predicate, []).        % class prolog_predicate
 :- use_module(library(lists)).
 :- use_module(library(autowin)).
 :- use_module(library(broadcast)).
@@ -2740,7 +2741,8 @@ edit_callable(Callable, File) :-
         edit(Location)
     ;   autoload_predicate(Local)
     ->  functor(Local, Name, Arity),
-        edit(Name/Arity)
+        new(PP, prolog_predicate(Name/Arity)),
+        send(PP, edit)
     ).
 edit_callable(pce_principal:send_implementation(Id,_,_), _) :-
     atom(Id),
@@ -2762,7 +2764,8 @@ edit_callable(_:'<directive>'(Line), File) :-
     edit(file(File, line(Line))).
 edit_callable(Callable, _) :-
     to_predicate_indicator(Callable, PI),
-    edit(PI).
+    new(PP, prolog_predicate(PI)),
+    send(PP, edit).
 
 local_callable(M:Callable, File, Callable) :-
     xref_module(File, M),
