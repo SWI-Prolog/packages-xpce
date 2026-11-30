@@ -2156,10 +2156,10 @@ initialise(PL) :->
     get(PL, class_variable_value, undefined_colour, Colour),
     send(PL, style, undefined, style(colour := Colour)),
     send(PL, popup, new(P, popup)),
-    Defined = (@arg1?class == defined),
+    Defined = (@arg1?kind == defined),
     send_list(P, append,
               [ menu_item(edit, message(@arg1, edit)),
-                menu_item(focus, message(PL, focus, @arg1),
+                menu_item(focus, message(PL, show_focus, @arg1),
                           'Show callers and callees',
                           condition := Defined),
                 menu_item(file_details, message(PL, file_details, @arg1),
@@ -2228,7 +2228,7 @@ model(PL, File:name, Model:prolog) :<-
         send(PL, slot, models, [File-Model|Models])
     ).
 
-focus(PL, Item:xref_predicate_dict_item) :->
+show_focus(PL, Item:xref_predicate_dict_item) :->
     "Show the callers and callees of the predicate of Item"::
     xref_tool(PL, Tool),
     get(Item, file, File),
@@ -2317,7 +2317,7 @@ item_pi(Callable, File, M:Name/Arity) :-
 
 variable(callable, prolog,                get, "Callable term").
 variable(file,     name*,                 get, "Origin file").
-variable(class,    {defined,undefined},   get, "Defined or only called").
+variable(kind,     {defined,undefined},   get, "Defined or only called").
 variable(tip,      graphical*,            none, "Tooltip, made when needed").
 
 initialise(PI, Label:name, Callable:prolog, Class:{defined,undefined},
@@ -2325,7 +2325,7 @@ initialise(PI, Label:name, Callable:prolog, Class:{defined,undefined},
     "Create from label, callable, class and file"::
     send_super(PI, initialise, Label),
     send(PI, slot, callable, Callable),
-    send(PI, slot, class, Class),
+    send(PI, slot, kind, Class),
     send(PI, slot, file, File),
     (   Class == undefined
     ->  send(PI, style, undefined)
@@ -2358,7 +2358,7 @@ make_tip(DI, Tip:graphical) :<-
     "Make the tooltip"::
     get(DI, pi, PI),
     get(DI, file, File),
-    get(DI, class, Class),
+    get(DI, kind, Class),
     get(DI, dict, Dict),
     get(Dict, browser, PL),
     get(PL, model, File, Model),

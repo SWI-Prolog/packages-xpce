@@ -438,6 +438,17 @@ test(filter_label, [Labels, Outdated] == [ ['Filter on predicate:',
     Labels = [L1, L2],
     Outdated = [O1, O2],
     free(T).
+%   The browser and its items must not redefine methods of xpce: the
+%   frame sends ->focus to the browser on every mouse event, so the
+%   popup did not open.
+
+test(builtin_methods, Class == xref_predicate_dict_item) :-
+    predicates_tool(T, PL),
+    send(PL, focus, @nil),
+    get(PL, list_browser, LB),
+    get(LB, member, 'tip_caller/0', DI),
+    get(DI?class, name, Class),
+    free(T).
 test(predicate_once, Labels == ['tip_dyn/1']) :-
     predicates_tool(T, PL),
     get(PL, items, Items),
@@ -463,7 +474,7 @@ test(predicate_tip, Keys == ["Called by"]) :-
 test(predicate_focus, [condition(has_dot), Shown == focus(test_xref_gui:tip_callee/0)]) :-
     predicates_tool(T, PL),
     get(PL, member, 'tip_callee/0', DI),
-    send(PL, focus, DI),
+    send(PL, show_focus, DI),
     pce_xref_gui:tabbed(T, workspaces, WTabs),
     get(WTabs, member, structure, W),
     get(W, shown, Shown),
