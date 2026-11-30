@@ -51,7 +51,10 @@ class_variable(colour, colour, ui_tooltip_foreground,
 
 variable(handler,       handler,        get, "Handler for intercept").
 variable(key_handler,   handler,        get, "Hide on a key").
-variable(message,       string*,        get, "Currently displayed message").
+variable(message,       'string|graphical*', get,
+         "Currently displayed message").
+variable(content,       graphical*,     get,
+         "Graphical shown instead of the label").
 
 %   As tooltips elsewhere, a key hides the balloon.  The key is not
 %   consumed: ->key_hide fails.
@@ -121,8 +124,7 @@ try_hide(W, Ev:event) :->
         get(W, message, OldMsg),
         (   get(Owner, help_message, tag, Ev, Msg)
         ->  %send(@pce, format, '%O: yielding %s\n', Owner, Msg),
-            (   OldMsg \== @nil,
-                send(Msg, equal, OldMsg)
+            (   same_message(Msg, OldMsg)
             ->  (   send(Ev, is_a, loc_still)
                 ->  send(W, adjust_position, Ev)
                 ;   true
@@ -141,10 +143,18 @@ try_hide(W, Ev:event) :->
     ).
 
 
+same_message(Msg, Msg) :- !.
+same_message(Msg, OldMsg) :-
+    OldMsg \== @nil,
+    send(Msg, instance_of, char_array),
+    send(OldMsg, instance_of, char_array),
+    send(Msg, equal, OldMsg).
+
 hide(W) :->
     "Remove from the display"::
     send(W, transient_for, @nil),
     send(W, show, @off),
+    send(W, remove_content),
     get(W, display, D),
     delete_handlers(W, D).
 
@@ -155,8 +165,14 @@ key_hide(W) :->
     fail.
 
 
-feedback(W, S:string*, Ev:event, For:[any]*) :->
-    "Display window holding string and grab pointer"::
+%   A message is a string, which is shown in the label, or a graphical,
+%   which is shown instead of the label.  The graphical is not freed
+%   when it is replaced: the owner that made it should keep it, so that
+%   <-help_message returns the same graphical while the pointer moves
+%   over the owner.
+
+feedback(W, S:'string|graphical*', Ev:event, For:[any]*) :->
+    "Display window holding string or graphical and grab pointer"::
     send(W, owner, For),
     send(W, slot, message, S),
     (   S == @nil
@@ -167,7 +183,7 @@ feedback(W, S:string*, Ev:event, For:[any]*) :->
         ->  send(Frame, show, @off)     % browser item.  Reopen, as Wayland
         ;   true                        % does not show a popup that moves
         ),
-        send(L, selection, S),
+        send(W, show_message, L, S),
         send(W, layout),
         send(W?frame, fit),
         send(W, adjust_position, Ev),
@@ -176,6 +192,34 @@ feedback(W, S:string*, Ev:event, For:[any]*) :->
         send(D, inspect_handler, W?key_handler)
     ).
 
+
+show_message(W, L:label, S:'string|graphical') :->
+    "Show S in the label L or, if it is a graphical, instead of L"::
+    (   get(W, content, S)
+    ->  true
+    ;   send(W, remove_content)
+    ),
+    (   send(S, instance_of, graphical)
+    ->  send(L, selection, ''),
+        send(L, displayed, @off),
+        get(W, gap, size(GX, GY)),
+        send(W, display, S, point(GX, GY)),
+        send(W, slot, content, S)
+    ;   send(L, displayed, @on),
+        send(L, selection, S)
+    ).
+
+remove_content(W) :->
+    "Remove the graphical shown instead of the label; do not free it"::
+    get(W, content, Old),
+    (   Old == @nil
+    ->  true
+    ;   send(W, slot, content, @nil),
+        (   object(Old)
+        ->  send(Old, device, @nil)
+        ;   true
+        )
+    ).
 
 adjust_position(W, Ev:event) :->
     "Fix the position of the feedback window"::
@@ -193,22 +237,24 @@ attribute_name(summary, help_summary).
 
 :- pce_extend_class(visual).
 
-help_message(Gr, What:{tag,summary}, Msg:string*) :->
-    "Associate a help message"::
+help_message(Gr, What:{tag,summary}, Msg:'string|graphical*') :->
+    "Associate a help message, a string or a graphical"::
     attribute_name(What, AttName),
     (   Msg == @nil
     ->  send(Gr, delete_attribute, AttName)
     ;   send(Gr, attribute, AttName, Msg)
     ).
-help_message(V, What:{tag,summary}, _Ev:[event], Msg:string) :<-
+help_message(V, What:{tag,summary}, _Ev:[event],
+             Msg:'string|graphical') :<-
+    "Associated help message"::
     attribute_name(What, AttName),
     get(V, attribute, AttName, Msg).
 
-tooltip(V, Msg:string*) :->
-    "Set the balloon text; same as ->help_message: tag"::
+tooltip(V, Msg:'string|graphical*') :->
+    "Set the balloon text or graphical; same as ->help_message: tag"::
     send(V, help_message, tag, Msg).
-tooltip(V, Msg:string) :<-
-    "The balloon text; same as <-help_message: tag"::
+tooltip(V, Msg:'string|graphical') :<-
+    "The balloon text or graphical; same as <-help_message: tag"::
     get(V, help_message, tag, Msg).
 
 :- pce_end_class.

@@ -4,8 +4,8 @@
 The library \pllib{help_message} provides support for displaying
 \jargon{balloons}.  After loading this library, a \const{loc_still}
 event causes the system to look for a \class{graphical} implementing
-the <-help_message method.  If <-help_message: tag yields a string,
-the library shows a little window with the message.  Moving the pointer
+the <-help_message method.  If <-help_message: tag yields a string or
+a graphical, the library shows a little window with the message.  Moving the pointer
 out of the area of the graphical or pressing a button causes the
 feedback window to disappear.
 
@@ -21,19 +21,19 @@ pointer.  If a graphical has no help message, the message of the
 graphical it is contained in is used.
 
 \begin{description}
-    \sendmethod{visual}{help_message}{\{tag,summary\}, string*}
+    \sendmethod{visual}{help_message}{\{tag,summary\}, string|graphical*}
 Register \arg{string} as \const{tag} (balloon) or extensive help
 message (\const{summary}) for the receiving object.  The
 \const{summary} message is displayed if the user presses the
 \const{help} function key.  Using @nil deletes the message.
 
-    \getmethod{visual}{help_message}{\{tag,summary\}, event}{string}
+    \getmethod{visual}{help_message}{\{tag,summary\}, event}{string|graphical}
 This message is defined to return the help-message registered using
 ->help_message.  User-defined classes may consider redefining this
 method to generate the help-message on-the-fly.
 
-    \sendmethod{visual}{tooltip}{string*}
-    \getmethod{visual}{tooltip}{}{string}
+    \sendmethod{visual}{tooltip}{string|graphical*}
+    \getmethod{visual}{tooltip}{}{string|graphical}
 Shorthand for ->help_message and <-help_message with \const{tag}.
 These are also defined on \class{dict_item}.
 \end{description}
@@ -44,6 +44,13 @@ markup, which is rendered in the balloon:
 \begin{pcecode}
 	send(B, tooltip, markup('Print the <b>whole</b> document')),
 \end{pcecode}
+
+A message may also be a graphical, typically a \class{device} holding
+a structured message.  It is shown in the balloon instead of the text.
+The balloon does not free it when it is replaced or hidden.  A
+<-help_message that makes the graphical on-the-fly should keep it and
+return the same graphical while the pointer is over the object: a
+new graphical is shown as a new message.
 
 Here is a typical usage for this library.
 

@@ -154,6 +154,46 @@ test(markup_balloon, [ condition(combo_boxes),
     send(@help_message_window, hide),
     send(D?frame, destroy).
 
+%   A tooltip may be a graphical, which is shown instead of the label.
+%   It is not freed when another tooltip replaces it.
+
+test(graphical_message,
+     [ [Content1, Label1, Content2, Label2, Device, Alive] ==
+       [Tip, @off, @nil, @on, @nil, true] ]) :-
+    new(Tip, device),
+    send(Tip, display, text('Structured')),
+    new(B, button(b)),
+    send(B, tooltip, Tip),
+    get(B, tooltip, Tip),
+    W = @help_message_window,
+    get(W, member, feedback, L),
+    send(W, show_message, L, Tip),
+    get(W, content, Content1),
+    get(L, displayed, Label1),
+    send(W, show_message, L, string('Plain')),
+    get(W, content, Content2),
+    get(L, displayed, Label2),
+    get(Tip, device, Device),
+    truth(object(Tip), Alive),
+    free(B),
+    free(Tip).
+test(graphical_balloon, [ condition(combo_boxes),
+                          [Shown, Fits] == [Tip, true] ]) :-
+    new(D, dialog),
+    send(D, append, new(B, button(one))),
+    new(Tip, device),
+    send(Tip, display, box(300, 100)),
+    send(B, tooltip, Tip),
+    send(D, open),
+    new(Ev, event(loc_still, D, 10, 10)),
+    send(B, show_help_message, tag, Ev),
+    get(@help_message_window, content, Shown),
+    get(@help_message_window?frame, area, area(_,_,FW,FH)),
+    truth((FW >= 300, FH >= 100), Fits),
+    send(@help_message_window, hide),
+    send(D?frame, destroy),
+    free(Tip).
+
 test(print_name, Name == 'An item') :-
     new(DI, dict_item(x, 'An item')),
     get(DI, print_name, Name0),
