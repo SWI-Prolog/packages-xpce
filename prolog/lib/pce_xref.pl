@@ -183,7 +183,7 @@ class_variable(hide_config_files,  bool, @on,
 initialise(F) :->
     send_super(F, initialise, xref),
     send(F, append_window, new(FilterDialog, xref_filter_dialog)),
-    send(F, append_window, new(BrowserTabs, tabbed_window),
+    send(F, append_window, new(BrowserTabs, xref_browser_tabs),
          FilterDialog, below),
     send(F, append_window, new(WSTabs, xref_workspace_tabs), BrowserTabs,
          right),
@@ -425,9 +425,8 @@ pce_preferences:preferences(xref_tool,
 %!  tabbed(+Tool, +Which, -Tabs) is semidet.
 %
 %   The tabbed window of Tool with that name.  Not `tool_pane <-window',
-%   which tells the windows of a tool apart by their class: both of these
-%   are a plain tabbed_window.  Nor <-member, which on a tabbed_window --
-%   and the tool is one -- answers the window of a named tab.
+%   which asks by class.  Nor <-member, which on a tabbed_window -- and
+%   the tool is one -- answers the window of a named tab.
 
 tabbed(F, Which, Tabs) :-
     get(F, members, Windows),
@@ -1021,6 +1020,9 @@ export_link_1(ExportFile, ImportFile, Callable) :-      % Non-module import
 
 class_variable(border, size, size(0,0)).
 
+variable(tree_outdated, bool := @off, both,
+         "The filter changed while the predicates were on top").
+
 initialise(D) :->
     send_super(D, initialise),
     send(D, hor_stretch, 100),
@@ -1038,14 +1040,62 @@ filter_file_name(D, Filter:regex*) :->
     xref_tool(D, Tool),
     get(Tool, browser, predicates, PL),
     send(PL, filter_predicates, Filter),
-    get(Tool, browser, files, Tree),
-    (   tabbed(Tool, browsers, Tabs),
-        get(Tabs, current, PL)
-    ->  true
-    ;   send(Tree, filter_file_name, Filter)
+    (   predicates_on_top(Tool)
+    ->  send(D, tree_outdated, @on)
+    ;   get(Tool, browser, files, Tree),
+        send(D, tree_outdated, @off),
+        send(Tree, filter_file_name, Filter)
     ).
 
+%   The file tree is filtered only while it is on top, as filtering it
+%   collapses it.  Bringing it back on top applies a filter that changed
+%   in the meantime.
+
+browser_on_top(D, Browser:window) :->
+    "Label the filter after the browser on top"::
+    get(D, member, filter_on_filename, Item),
+    (   send(Browser, instance_of, xref_predicate_browser)
+    ->  send(Item, label, 'Filter on predicate:')
+    ;   send(Item, label, 'Filter on filename:'),
+        (   get(D, tree_outdated, @on)
+        ->  send(Item, apply_filter)
+        ;   true
+        )
+    ).
+
+predicates_on_top(Tool) :-
+    tabbed(Tool, browsers, Tabs),
+    get(Tabs, current, PL),
+    send(PL, instance_of, xref_predicate_browser).
+
 :- pce_end_class(xref_filter_dialog).
+
+:- pce_begin_class(xref_browser_tabs, tabbed_window,
+                   "Browsers of the cross-referencer").
+
+%   Clicking a label puts its tab on top through ->current, but only
+%   while I am displayed.  ->on_top does so without ->current.
+
+current(W, Window:window) :->
+    "Put Window on top and adjust the filter to it"::
+    send_super(W, current, Window),
+    send(W, filter_on_top).
+
+on_top(W, Top:'name|window') :->
+    "Put a tab on top and adjust the filter to it"::
+    send_super(W, on_top, Top),
+    send(W, filter_on_top).
+
+filter_on_top(W) :->
+    "Tell the filter which browser is on top"::
+    (   xref_tool(W, Tool),
+        get(Tool?members, find, @arg1?name == filter_dialog, D),
+        get(W, current, Window)
+    ->  send(D, browser_on_top, Window)
+    ;   true
+    ).
+
+:- pce_end_class(xref_browser_tabs).
 
 
 

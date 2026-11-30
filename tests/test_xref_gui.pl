@@ -421,6 +421,23 @@ test(filter_dialog, Shown == ['tip_callee/0']) :-
     get(PL?dict?members, map, @arg1?key, Chain),
     chain_list(Chain, Shown),
     free(T).
+test(filter_label, [Labels, Outdated] == [ ['Filter on predicate:',
+                                             'Filter on filename:'],
+                                           [@on, @off] ]) :-
+    predicates_tool(T, _PL),
+    pce_xref_gui:tabbed(T, browsers, Tabs),
+    get(T?members, find, @arg1?name == filter_dialog, D),
+    get(D, member, filter_on_filename, Item),
+    send(Tabs, on_top, predicates),
+    get(Item, label, L1),
+    send(D, filter_file_name, regex(tip_callee)),
+    get(D, tree_outdated, O1),
+    send(Tabs, on_top, files),
+    get(Item, label, L2),
+    get(D, tree_outdated, O2),
+    Labels = [L1, L2],
+    Outdated = [O1, O2],
+    free(T).
 test(predicate_once, Labels == ['tip_dyn/1']) :-
     predicates_tool(T, PL),
     get(PL, items, Items),
