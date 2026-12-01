@@ -183,6 +183,7 @@ has_specifier(X) :-
     integer(X),
     !.
 has_specifier(Subs) :-
+    is_list(Subs),
     member(Sub, Subs),
     has_specifier(Sub),
     !.
