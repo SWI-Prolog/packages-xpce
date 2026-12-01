@@ -118,7 +118,9 @@ test(edit_source_location, true(edited_buffer('lists.pl'))) :-
 %   Editing a predicate defined in C whose source is unknown, because
 %   the shared object has no debug information, tells so rather than
 %   failing silently.  The cache of C locations fakes the missing debug
-%   information.
+%   information.  The description names the C function only if the
+%   platform can map the address to a symbol, which is not the case on
+%   Windows.
 
 :- begin_tests(predicate_edit,
                [ setup(use_module(library(readutil), []))
@@ -127,13 +129,17 @@ test(edit_source_location, true(edited_buffer('lists.pl'))) :-
 test(foreign_no_source,
      [ setup(no_c_source(read_util:read_line_to_codes/2, Saved)),
        cleanup(restore_c_source(read_util:read_line_to_codes/2, Saved)),
-       Function == true
+       Function == Expected
      ]) :-
     prolog_predicate:foreign_without_source(read_util:read_line_to_codes(_,_),
                                             Description),
     (   sub_string(Description, 0, _, _, " by ")
     ->  Function = true
     ;   Function = Description
+    ),
+    (   '$foreign_predicate_source'(read_util:read_line_to_codes(_,_), _)
+    ->  Expected = true
+    ;   Expected = ""
     ).
 test(foreign_source,
      [ condition('$predicate_source_location'(read_util:read_line_to_codes(_,_),
