@@ -2755,7 +2755,7 @@ recursion_of_file(W, Node:xdot_node) :->
     get(W, node, Node, M:Name/Arity),
     functor(H, Name, Arity),
     (   source_file(M:H, File)          % the loaded file if H is in an
-    ->                                  % included file  call_graph_view(file(File))
+    ->  call_graph_view(file(File))     % included file
     ;   send(W, report, warning, 'Predicate has no file')
     ).
 
