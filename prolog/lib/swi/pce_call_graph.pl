@@ -337,7 +337,8 @@ call_graph_model(Scope, Options, Model) :-
 %   data_nodes(+Scope, -Nodes)
 %
 %   Nodes are the data nodes for the clauses in the files of Scope of
-%   the predicates for which data_clause/3 is defined.
+%   the predicates for which data_clause/3 is defined.  A clause in an
+%   included file belongs to the file that includes it.
 
 data_nodes(Scope, Nodes) :-
     scope_files(Scope, Files),
@@ -350,8 +351,11 @@ data_nodes(Scope, Nodes) :-
               PI = M:Name/Arity,
               functor(Head, Name, Arity),
               catch(clause(M:Head, _, Ref), _, fail),
-              clause_property(Ref, file(File)),
-              memberchk(File, Files),
+              once(( (   clause_property(Ref, source(File))
+                     ;   clause_property(Ref, file(File))
+                     ),
+                     memberchk(File, Files)
+                   )),
               data_clause(PI, Head, Node)
             ), Nodes0),
     sort(Nodes0, Nodes).
@@ -2750,8 +2754,8 @@ recursion_of_file(W, Node:xdot_node) :->
     "Show the recursion of the file that defines the predicate of Node"::
     get(W, node, Node, M:Name/Arity),
     functor(H, Name, Arity),
-    (   predicate_property(M:H, file(File))
-    ->  call_graph_view(file(File))
+    (   source_file(M:H, File)          % the loaded file if H is in an
+    ->                                  % included file  call_graph_view(file(File))
     ;   send(W, report, warning, 'Predicate has no file')
     ).
 
