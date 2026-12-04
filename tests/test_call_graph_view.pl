@@ -578,6 +578,38 @@ test(back, [ condition(has_dot),
     send(W, event, Ev),
     get(W, shown, Shown3),
     free(W).
+%   The legend is the call graph of a file whose predicates are named
+%   after how they are shown.  Check that they are.
+
+test(legend, [ condition(has_dot),
+               [Statuses, Utilities, Help] ==
+               [ [ exported-"Exported", hook-"Hook: called from outside the file",
+                   inlined-"Calls are replaced by goal_expansion/2 when compiled",
+                   not_called-"Not called from the file"
+                 ],
+                 [utility],
+                 true
+               ] ]) :-
+    new(F, call_graph_legend),
+    get(F, member, call_graph_window, W),
+    get(W, model, Model),
+    get(W, ids, Ids),
+    findall(Name-Status,
+            ( member(Name, [exported, hook, inlined, not_called]),
+              memberchk(_-(pce_call_graph_legend:Name/0), Ids),
+              pce_call_graph:structure_node_attrs(
+                  Model, pce_call_graph_legend:Name/0, Attrs),
+              memberchk(tooltip=tip(PI, Rows), Attrs),
+              pce_call_graph:tip_content(Model, PI, Rows,
+                                         tip(_, _, Pairs, _)),
+              memberchk("Status"-Status, Pairs)
+            ), Statuses),
+    get(W, utilities, UIds),
+    findall(U, ( member(UId, UIds),
+                 memberchk(UId-(pce_call_graph_legend:U/0), Ids)
+               ), Utilities),
+    truth(get(F, member, picture, _), Help),
+    send(F, destroy).
 test(edge_popup, [condition(has_dot), Labels == ["Call hub/0 \u2192 lr/1"]]) :-
     model(Model),
     new(W, call_graph_window),

@@ -246,7 +246,8 @@ set(XPCE_DATA_prolog_lib_math expandmath.pl)
 set(XPCE_DATA_prolog_lib_plot axis.pl barchart.pl demo.pl hierarchy_chart.pl
     plotter.pl README)
 
-set(XPCE_DATA_prolog_lib_swi pce_debug_monitor.pl pce_call_graph.pl)
+set(XPCE_DATA_prolog_lib_swi pce_debug_monitor.pl pce_call_graph.pl
+    pce_call_graph_legend.pl)
 if(MULTI_THREADED)
 list(APPEND XPCE_DATA_prolog_lib_swi thread_monitor.pl pce_profile.pl
      pce_memory.pl pce_idg_viewer.pl pce_sdg_viewer.pl)

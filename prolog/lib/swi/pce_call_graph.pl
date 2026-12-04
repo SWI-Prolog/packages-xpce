@@ -2306,7 +2306,9 @@ initialise(W) :->
     send_list(BP, append,
               [ menu_item(back, message(W, back), 'Back',
                           condition := W?history \== []),
-                menu_item(fit, message(W, fit), 'Fit in window',
+                menu_item(fit, message(W, fit), 'Fit in window'),
+                menu_item(legend, message(@prolog, show_legend),
+                          'Legend and help',
                           end_group := @on),
                 menu_item(edit_file, message(W, edit_file), 'Edit',
                           condition := message(W, has_file),
@@ -2913,6 +2915,65 @@ recursion_of_file(W, Node:xdot_node) :->
     ).
 
 :- pce_end_class(call_graph_window).
+
+
+                 /*******************************
+                 *            LEGEND            *
+                 *******************************/
+
+%   The legend is the call graph of library(swi/pce_call_graph_legend),
+%   whose predicates are named after how the graph shows them, so it
+%   cannot disagree with the graph.  Below it is a table of what the
+%   mouse and the keys do.
+
+:- public show_legend/0.
+
+show_legend :-
+    (   get(@display?frames, find,
+            message(@arg1, instance_of, call_graph_legend), F)
+    ->  send(F, expose)
+    ;   new(F, call_graph_legend),
+        send(F, open)
+    ).
+
+:- pce_begin_class(call_graph_legend, frame,
+                   "Legend of the call graph and how to use it").
+
+initialise(F) :->
+    "Show the legend and help"::
+    send_super(F, initialise, 'Call graph legend and help'),
+    send(F, append, new(W, call_graph_window)),
+    absolute_file_name(library(swi/pce_call_graph_legend), File,
+                       [ file_type(prolog), access(read) ]),
+    load_files(File, [if(not_loaded), silent(true)]),
+    call_graph_model([files(File)], [], Model),
+    send(W, model, Model),
+    send(W, show, structure),
+    send(new(H, picture), below, W),
+    help_pairs(Pairs),
+    tip_graphical(tip("Using the call graph",
+                      "Hover over a node or edge above to see what \c
+                       it shows.", Pairs, ""), Help),
+    send(H, display, Help, point(10, 10)),
+    get(Help, size, size(HW, HH)),
+    send(H, size, size(HW+20, HH+20)).
+
+:- pce_end_class(call_graph_legend).
+
+help_pairs([ "Click a predicate"   - "Show the graph around it",
+             "Click a group (+N)"  - "Show the predicates only it uses",
+             "Click a group frame" - "Hide the predicates of the group",
+             "Click \u2026 more"   - "Show all callers or callees",
+             "Drag"                - "Move the graph or a predicate",
+             "Wheel or pinch"      - "Zoom",
+             "Home"                - "Fit the graph in the window",
+             "Backspace, Alt-\u2190" - "Back to the previous view",
+             "Right-click"         - "Menu of a node, call count or the \c
+                                      background",
+             "Utilities"           - "Leaves called from many places; \c
+                                      their calls are left out.\n\c
+                                      The background menu includes them."
+           ]).
 
 :- pce_global(@call_graph_window_keys, make_call_graph_window_keys).
 
