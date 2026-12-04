@@ -1473,7 +1473,7 @@ render(W, Graph:prolog, PI:prolog) :->
     ->  send(X, star, Name)
     ;   true
     ),
-    send(W, fit).
+    send(W, transition).
 
 %   focus_patterns(+Window, +Gen, +Thread, +Preds, +FocusGraph)
 %
@@ -1768,7 +1768,7 @@ show_graph(W, Gen:int, Graph:prolog) :->
         show_idg(X, Graph, Names, []),
         send(W, slot, names, Names),
         send(W, star_predicate),
-        send(W, fit)
+        send(W, transition)
     ;   true
     ).
 

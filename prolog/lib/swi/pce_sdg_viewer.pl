@@ -886,7 +886,7 @@ show(W, Graph:prolog) :->
         send(X, load, Dot)              % explains itself if dot fails
     ),
     send(W, slot, names, Names),
-    send(W, fit).
+    send(W, transition).
 
 node_id(W, Node:xdot_node, Id:prolog) :<-
     get(Node, name, Name),

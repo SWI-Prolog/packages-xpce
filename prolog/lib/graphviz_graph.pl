@@ -76,7 +76,11 @@ to graphviz:
   - Edges: `label`, `tooltip`, `color`, `fontcolor`, `penwidth` and
     `style` (`dashed`).
   - Clusters: `label`, `tooltip`, `color`, `penwidth` and `style`
-    (`rounded`).
+    (`rounded`).  If `separate=true` and the graph is made of
+    graphicals, the members of the cluster are laid out apart, after
+    which the cluster is a box in the graph.  Showing a node as a
+    cluster with its relatives then leaves the rest of the graph mostly
+    as it was.
 
 A `tooltip` is a text, markup(Markup) or graphical(Closure).  Markup
 is Pango markup as for class markup.  Graphviz gets the text without
@@ -126,6 +130,9 @@ dot_item(cluster(Id, Attrs, Items)) -->
 is_pos(pos=_).
 
 dot_cluster_attrs([]) --> [].
+dot_cluster_attrs([separate=_|T]) -->   % only for graphicals
+    !,
+    dot_cluster_attrs(T).
 dot_cluster_attrs([Name=Value|T]) -->
     "    ", atom(Name), "=", dot_value(Value), ";\n",
     dot_cluster_attrs(T).
@@ -309,6 +316,10 @@ cluster_graphical(Id, Attrs, C) :-
     ;   T = @nil
     ),
     new(C, graphviz_cluster(Id, T)),
+    (   option(separate(true), Attrs)
+    ->  send(C, separate, @on)
+    ;   true
+    ),
     (   option(color(Colour), Attrs)
     ->  send(C, frame_colour, Colour)
     ;   true

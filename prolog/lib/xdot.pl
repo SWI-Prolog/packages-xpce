@@ -45,6 +45,8 @@
 :- use_module(library(pce_util)).
 :- use_module(library(debug)).
 :- use_module(library(help_message)).
+:- use_module(library(pairs),
+              [map_list_to_pairs/3, pairs_values/2, pairs_keys_values/3]).
 
 /** <module> Render graphviz xdot output in XPCE
 
@@ -723,6 +725,12 @@ variable(node_moved, code*, both,
          "Message called with the node after the user moved it").
 variable(graph_attributes, prolog, get,
          "Graph attributes of the last ->lay_out").
+variable(stable_layout, bool := @off, both,
+         "Lay out such that the graph changes little when it changes \c
+          a little").
+variable(previous_layout, prolog, both,
+         "Where the nodes were before ->clear, for xdot_window \c
+          ->transition").
 
 lay_out(F, GraphAttrs:prolog) :->
     "Place my graphviz_node and route my graphviz_edge members"::
@@ -733,15 +741,16 @@ lay_out(F, GraphAttrs:prolog) :->
 
 reroute(F) :->
     "Route the edges again, keeping the nodes where they are"::
-    get(F, graph_attributes, GraphAttrs0),
-    (   is_list(GraphAttrs0)
-    ->  GraphAttrs1 = GraphAttrs0
-    ;   GraphAttrs1 = []
-    ),
-    (   memberchk(splines=_, GraphAttrs1)
-    ->  GraphAttrs = GraphAttrs1
-    ;   GraphAttrs = [splines=true|GraphAttrs1]
-    ),
+    get(F, graph_attributes, GraphAttrs),
+    reroute(F, GraphAttrs).
+
+%   reroute(+Figure, +GraphAttrs)
+%
+%   Route the edges with the nodes where they are.  Without `splines`,
+%   nop2 draws straight lines, through the nodes in their way.
+
+reroute(F, GraphAttrs0) :-
+    routing_attrs(GraphAttrs0, GraphAttrs),
     lay_out(F, GraphAttrs, nop2, true).
 
 straight_edges(F, Node:graphviz_node) :->
@@ -769,17 +778,51 @@ straight_edge(F, E:graphviz_edge) :->
 %   Lay out the graph using Engine.  If Fixed is `true`, the nodes keep
 %   their places and only the edges are routed.
 
+lay_out(F, GraphAttrs, Engine, false) :-
+    get(F, graphicals, Chain),
+    chain_list(Chain, Grs),
+    (   get(F, stable_layout, @on)
+    ->  true
+    ;   member(C, Grs),
+        send(C, instance_of, graphviz_cluster),
+        get(C, separate, @on)
+    ->  true
+    ),
+    !,
+    include(is_part, Grs, Parts0),
+    stable_order(Parts0, Parts),
+    include(instance_of(graphviz_edge), Grs, Edges),
+    catch(separate_places(@nil, GraphAttrs, Engine, Parts, Edges,
+                          _Size, Places, Routes),
+          E, true),
+    (   var(E)
+    ->  send(F, slot, problem, @nil),
+        forall(member(node(Node, point(X, Y)), Places),
+               send(Node, center, point(X, Y))),
+        frame_clusters(Grs),
+        edge_label_background(F, _{}, LabelBG),
+        forall(member(Edge-Route, Routes),
+               route_edge(LabelBG, Edge, edge(_, _, Route))),
+        exclude(routed(Routes), Edges, Crossing),
+        route_crossing(GraphAttrs, Parts, LabelBG, Crossing)
+    ;   send(F, clear, destroy),
+        show_problem(F, Engine, E)
+    ).
 lay_out(F, GraphAttrs, Engine, Fixed) :-
     get(F, graphicals, Chain),
     chain_list(Chain, Grs),
-    include(instance_of(graphviz_node), Grs, Nodes),
     include(instance_of(graphviz_cluster), Grs, Clusters),
     include(instance_of(graphviz_edge), Grs, Edges),
-    append(Clusters, Nodes, Parts),
+    include(is_part, Grs, Parts0),
+    stable_order(Parts0, Parts),
     layout_items(@nil, Fixed, Parts, GItems),
     maplist(layout_edge, Edges, GEdges),
+    (   Fixed == true
+    ->  routing_backend(Backend)
+    ;   Backend = auto
+    ),
     catch(graphviz_layout(graph(GraphAttrs, GItems, GEdges), Layout,
-                          [engine(Engine)]),
+                          [engine(Engine), backend(Backend)]),
           E, true),
     (   var(E)
     ->  send(F, slot, problem, @nil),
@@ -806,6 +849,280 @@ lay_out(F, GraphAttrs, Engine, Fixed) :-
 
 instance_of(Class, Obj) :-
     send(Obj, instance_of, Class).
+
+%   stable_order(+Parts0, -Parts)
+%
+%   Order the nodes and clusters by their <-layout_key.  dot finds its
+%   first order of the nodes in a rank in the order they are given, so
+%   the same graph is laid out the same, whatever the order of the
+%   graphicals in the figure.
+
+stable_order(Parts0, Parts) :-
+    map_list_to_pairs(part_key, Parts0, Keyed),
+    keysort(Keyed, Sorted),
+    pairs_values(Sorted, Parts).
+
+part_key(Part, Key) :-
+    get(Part, layout_key, Key).
+
+is_part(Gr) :-
+    (   send(Gr, instance_of, graphviz_node)
+    ->  true
+    ;   send(Gr, instance_of, graphviz_cluster)
+    ).
+
+%   routing_attrs(+GraphAttrs0, -GraphAttrs)
+%
+%   Attributes to route the edges with the nodes where they are.
+%   Without `splines`, nop2 draws straight lines, through the nodes in
+%   their way.  It does so as well if two nodes are closer than `esep`,
+%   which dot does when it packs nodes in a rank.
+
+routing_attrs(GraphAttrs0, GraphAttrs) :-
+    (   is_list(GraphAttrs0)
+    ->  GraphAttrs1 = GraphAttrs0
+    ;   GraphAttrs1 = []
+    ),
+    add_default(splines=true, GraphAttrs1, GraphAttrs2),
+    add_default(esep='+1', GraphAttrs2, GraphAttrs).
+
+add_default(Name=Value, Attrs0, Attrs) :-
+    (   memberchk(Name=_, Attrs0)
+    ->  Attrs = Attrs0
+    ;   Attrs = [Name=Value|Attrs0]
+    ).
+
+%   routing_backend(-Backend)
+%
+%   Routing the edges around nodes that stay where they are sometimes
+%   trips an assertion in graphviz, which ends the process.  We prefer
+%   that process to be neato rather than Prolog.
+
+routing_backend(Backend) :-
+    (   absolute_file_name(path(neato), _,
+                           [access(execute), file_errors(fail)])
+    ->  Backend = process
+    ;   Backend = auto
+    ).
+
+routed(Routes, Edge) :-
+    memberchk(Edge-_, Routes).
+
+%   frame_clusters(+Graphicals)
+%
+%   Frame the clusters around their members and put the outer ones
+%   behind the inner ones.
+
+frame_clusters(Grs) :-
+    include(instance_of(graphviz_cluster), Grs, Clusters),
+    forall(( member(C, Clusters), get(C, cluster, @nil) ),
+           send(C, frame_members)),
+    map_list_to_pairs(cluster_depth, Clusters, Keyed),
+    keysort(Keyed, Sorted),
+    reverse(Sorted, InnerFirst),
+    forall(member(_-C, InnerFirst), send(C, hide)).
+
+cluster_depth(C, Depth) :-
+    get(C, cluster, Outer),
+    (   Outer == @nil
+    ->  Depth = 0
+    ;   cluster_depth(Outer, D0),
+        Depth is D0+1
+    ).
+
+%   route_crossing(+GraphAttrs, +Parts, +LabelBG, +Edges)
+%
+%   Route Edges, which go into or out of a cluster that was laid out
+%   apart, with all nodes where they are.  The other edges keep the
+%   routes of the layout of their level.
+
+route_crossing(_, _, _, []) :- !.
+route_crossing(GraphAttrs0, Parts, LabelBG, Edges) :-
+    routing_attrs(GraphAttrs0, GraphAttrs),
+    layout_items(@nil, true, Parts, GItems),
+    maplist(layout_edge, Edges, GEdges),
+    routing_backend(Backend),
+    catch(graphviz_layout(graph(GraphAttrs, GItems, GEdges),
+                          layout(_, _, Routes),
+                          [engine(nop2), backend(Backend)]),
+          E, true),
+    (   var(E)
+    ->  maplist(route_edge(LabelBG), Edges, Routes)
+    ;   print_message(warning, E),
+        forall(member(Edge, Edges),
+               ( get(Edge, device, F), send(F, straight_edge, Edge) ))
+    ).
+
+%   separate_places(+Container, +GraphAttrs, +Engine, +Parts, +Edges,
+%                   -Size, -Places, -Routes)
+%
+%   Lay out the members of Container (@nil: the graph) apart from the
+%   rest.  A member cluster that is `separate` is laid out first, after
+%   which it is a box in this layout.  Expanding a node of a graph into
+%   such a cluster then only makes the node bigger: the graph around it
+%   keeps its shape, where a layout of the whole graph is often quite
+%   different.  Places is a list node(Node, point(X,Y)) of the nodes in
+%   Container with their centre, relative to the top left of this
+%   layout, which is Size.  Routes is a list Edge-Route of the edges
+%   that join two nodes of the same layout, routed by it.  The edges
+%   into or out of a cluster laid out apart are routed later, with all
+%   nodes in place.
+
+separate_places(Container, GraphAttrs, Engine, Parts, Edges, Size,
+                Places, Routes) :-
+    separate_items(Container, Parts, GraphAttrs, Engine, Items, Subs),
+    findall(Key-edge(T, H, Attrs),
+            ( member(E, Edges),
+              edge_ends(E, Tail, Head),
+              level_rep(Container, Tail, T),
+              level_rep(Container, Head, H),
+              (   T == Tail, H == Head
+              ->  Key = E                   % routed here
+              ;   T \== H,
+                  Key = (-)                 % routed later
+              ),
+              layout_edge(E, edge(_, _, Attrs))
+            ), KeyedEdges0),
+    one_edge_per_pair(KeyedEdges0, KeyedEdges),
+    pairs_keys_values(KeyedEdges, Keys, GEdges),
+    graphviz_layout(graph(GraphAttrs, Items, GEdges), Layout,
+                    [engine(Engine)]),
+    Layout = layout(Size, LPlaces, LRoutes),
+    findall(P,
+            ( member(node(Gr, point(X, Y)), LPlaces),
+              (   memberchk(sub(Gr, W, H, LH, Inner, _), Subs)
+              ->  sub_offset(X, Y, W, H, LH, OX, OY),
+                  member(node(N, point(IX, IY)), Inner),
+                  PX is OX+IX, PY is OY+IY,
+                  P = node(N, point(PX, PY))
+              ;   P = node(Gr, point(X, Y))
+              )
+            ), Places),
+    findall(E-Route,
+            ( nth1(I, Keys, E),
+              E \== (-),
+              nth1(I, LRoutes, edge(_, _, Route))
+            ), MyRoutes),
+    findall(E-Route,
+            ( member(node(Gr, point(X, Y)), LPlaces),
+              memberchk(sub(Gr, W, H, LH, _, InnerRoutes), Subs),
+              sub_offset(X, Y, W, H, LH, OX, OY),
+              member(E-Route0, InnerRoutes),
+              translate_route(OX, OY, Route0, Route)
+            ), SubRoutes),
+    append(MyRoutes, SubRoutes, Routes).
+
+%   sub_offset(+X, +Y, +W, +H, +LabelHeight, -OX, -OY)
+%
+%   Where the layout of a cluster laid out apart starts, if its box of
+%   W x H is centred at X,Y.
+
+sub_offset(X, Y, W, H, LH, OX, OY) :-
+    OX is X - W/2 + 8,
+    OY is Y - H/2 + 8 + LH.
+
+translate_route(DX, DY, route(Ps0, S0, E0, L0), route(Ps, S, E, L)) :-
+    maplist(translate_point(DX, DY), Ps0, Ps),
+    maplist(translate_point(DX, DY), [S0, E0, L0], [S, E, L]).
+
+translate_point(_, _, none, none) :- !.
+translate_point(DX, DY, point(X0, Y0), point(X, Y)) :-
+    X is X0+DX,
+    Y is Y0+DY.
+
+%   one_edge_per_pair(+KeyedEdges0, -KeyedEdges)
+%
+%   The edges from the members of a separate cluster to the same node
+%   are one edge here, as they were when the cluster was a node.  More
+%   edges would weigh more and change the layout.  An edge that is left
+%   out here is routed later, as the edges into a separate cluster.
+
+one_edge_per_pair(Edges0, Edges) :-
+    one_per_pair(Edges0, [], Edges).
+
+one_per_pair([], _, []).
+one_per_pair([K-E|T], Seen, Edges) :-
+    E = edge(From, To, _),
+    (   memberchk(From-To, Seen)
+    ->  one_per_pair(T, Seen, Edges)
+    ;   Edges = [K-E|Edges1],
+        one_per_pair(T, [From-To|Seen], Edges1)
+    ).
+
+%   separate_items(+Container, +Parts, +GraphAttrs, +Engine, -Items, -Subs)
+%
+%   Items are the layout items for the members of Container.  Subs is a
+%   list sub(Cluster, Width, Height, LabelHeight, Places, Routes) of the
+%   members
+%   that are laid out apart and are a box of Width x Height here.
+
+separate_items(Container, Parts, GraphAttrs, Engine, Items, Subs) :-
+    include(in_cluster(Container), Parts, Mine),
+    foldl(separate_item(Parts, GraphAttrs, Engine), Mine, Items, [], Subs).
+
+separate_item(Parts, GraphAttrs, Engine, C, Item, Subs0, Subs) :-
+    send(C, instance_of, graphviz_cluster),
+    !,
+    (   get(C, separate, @on)
+    ->  get(C?device, graphicals, Chain),
+        chain_list(Chain, Grs),
+        include(instance_of(graphviz_edge), Grs, Edges),
+        separate_places(C, GraphAttrs, Engine, Parts, Edges,
+                        size(IW, IH), Inner, InnerRoutes),
+        (   get(C, label, Label),
+            Label \== @nil
+        ->  get(Label, height, LH0),
+            get(Label, width, LW),
+            LH is LH0+4
+        ;   LH = 0, LW = 0
+        ),
+        W is max(IW, LW) + 16,
+        H is IH + 16 + LH,
+        Item = node(C, size(W, H), []),
+        Subs = [sub(C, W, H, LH, Inner, InnerRoutes)|Subs0]
+    ;   get(C, graphviz_attributes, Attrs0),
+        (   get(C, label, Label),
+            Label \== @nil
+        ->  get(Label, size, size(LW, LH)),
+            Attrs = [label=size(LW,LH)|Attrs0]
+        ;   Attrs = Attrs0
+        ),
+        separate_items(C, Parts, GraphAttrs, Engine, SubItems, SubSubs),
+        append(SubSubs, Subs0, Subs),
+        Item = cluster(C, Attrs, SubItems)
+    ).
+separate_item(_, _, _, N, node(N, size(W,H), Attrs), Subs, Subs) :-
+    get(N, size, size(W,H)),
+    get(N, graphviz_attributes, Attrs).
+
+edge_ends(E, Tail, Head) :-
+    get(E, device, Fig),
+    get(E, tail, TailName),
+    get(E, head, HeadName),
+    get(Fig, member, TailName, Tail),
+    get(Fig, member, HeadName, Head).
+
+%   level_rep(+Container, +Node, -Rep)
+%
+%   Rep is the member of Container that holds Node: Node itself or the
+%   outermost separate cluster below Container that holds it.  Fails if
+%   Node is not in Container.
+
+level_rep(Container, Node, Rep) :-
+    get(Node, cluster, C),
+    (   C == Container
+    ->  Rep = Node
+    ;   C == @nil
+    ->  fail
+    ;   level_rep(Container, C, Rep0),
+        (   Rep0 == C
+        ->  (   get(C, separate, @on)
+            ->  Rep = C
+            ;   Rep = Node
+            )
+        ;   Rep = Rep0
+        )
+    ).
 
 %   layout_items(+Cluster, +Parts, -Items)
 %
@@ -859,7 +1176,145 @@ route_edge(LabelBG, E, edge(_, _, Route)) :-
     send(E, route, Route),
     send(E, label_background, LabelBG).
 
+%   Clearing the graph to show a new one remembers where its nodes are
+%   on the screen, so xdot_window ->transition can move them from there
+%   to where the new layout puts them.
+
+clear(F, How:[{destroy,free,erase}]) :->
+    "Remember where the nodes are and remove all graphicals"::
+    ignore(send(F, remember_layout)),
+    send_super(F, clear, How).
+
+remember_layout(F) :->
+    "Remember the nodes and where they are on the screen"::
+    get(F, window, W),
+    (   send(W, has_send_method, finish_transition)
+    ->  send(W, finish_transition)
+    ;   true
+    ),
+    figure_nodes(F, Nodes),
+    findall(Key-point(VX, VY),
+            ( member(Key-Node, Nodes),
+              get(Node, center, point(X, Y)),
+              figure_to_view(F, X, Y, VX, VY)
+            ), Places),
+    Places \== [],
+    figure_things(F, Things0),
+    maplist(thing_place(F), Things0, Things),
+    (   send(W, has_send_method, is_fitted),
+        send(W, is_fitted)
+    ->  Fitted = true
+    ;   Fitted = false
+    ),
+    figure_scale(F, Scale),
+    (   clicked_key(F, Clicked)
+    ->  true
+    ;   Clicked = (-)
+    ),
+    send(F, previous_layout,
+         layout(Places, Things, Fitted, Scale, Clicked)).
+
+%   clicked_key(+Figure, -Key)
+%
+%   The graph changes because the user clicked a node or cluster of
+%   Figure, whose key is Key.
+
+clicked_key(F, Key) :-
+    send(@event, instance_of, event),
+    get(@event, receiver, Gr),
+    (   send(Gr, instance_of, graphviz_node)
+    ;   send(Gr, instance_of, graphviz_cluster)
+    ),
+    get(Gr, device, F),
+    get(Gr, layout_key, Key).
+
 :- pce_end_class(graphviz_figure).
+
+%!  figure_nodes(+Figure, -Nodes) is det.
+%
+%   Nodes is a list Key-Node of the graphviz_node members of Figure
+%   whose key is unique.
+
+figure_nodes(F, Nodes) :-
+    get(F, graphicals, Chain),
+    chain_list(Chain, Grs),
+    findall(Key-Node,
+            ( member(Node, Grs),
+              send(Node, instance_of, graphviz_node),
+              get(Node, layout_key, Key)
+            ), Pairs0),
+    msort(Pairs0, Pairs),
+    clumped_keys(Pairs, Nodes).
+
+clumped_keys([], []).
+clumped_keys([K-V|T0], Unique) :-
+    (   T0 = [K-_|_]
+    ->  exclude(key_is(K), T0, T),
+        clumped_keys(T, Unique)
+    ;   Unique = [K-V|Unique1],
+        clumped_keys(T0, Unique1)
+    ).
+
+key_is(K, K-_).
+
+%!  figure_things(+Figure, -Things) is det.
+%
+%   Things is a list Key-Graphical of what Figure shows: its nodes and
+%   its clusters, where a cluster replaces the node with the same key.
+
+figure_things(F, Things) :-
+    figure_nodes(F, Nodes),
+    get(F, graphicals, Chain),
+    chain_list(Chain, Grs),
+    findall(Key-C,
+            ( member(C, Grs),
+              send(C, instance_of, graphviz_cluster),
+              get(C, layout_key, Key)
+            ), Clusters0),
+    msort(Clusters0, Clusters1),
+    clumped_keys(Clusters1, Clusters),
+    findall(K-N, ( member(K-N, Nodes), \+ memberchk(K-_, Clusters) ),
+            NodeThings),
+    append(Clusters, NodeThings, Things).
+
+thing_place(F, Key-Gr, Key-point(VX, VY)) :-
+    get(Gr?area, center, point(X, Y)),
+    figure_to_view(F, X, Y, VX, VY).
+
+%!  figure_to_view(+Figure, +X, +Y, -VX, -VY) is det.
+%!  view_to_figure(+Figure, +VX, +VY, -X, -Y) is det.
+%
+%   Translate between the coordinates of the graphicals in Figure and
+%   those of the window it is in: the offset of Figure after its
+%   <-transform.
+
+figure_to_view(F, X, Y, VX, VY) :-
+    get(F, offset, point(OX, OY)),
+    transform_terms(F, A, B, C, D, TX, TY),
+    VX is OX + A*X + C*Y + TX,
+    VY is OY + B*X + D*Y + TY.
+
+view_to_figure(F, VX, VY, X, Y) :-
+    get(F, offset, point(OX, OY)),
+    transform_terms(F, A, B, C, D, TX, TY),
+    PX is VX - OX - TX,
+    PY is VY - OY - TY,
+    Det is A*D - B*C,
+    X is ( D*PX - C*PY)/Det,
+    Y is (-B*PX + A*PY)/Det.
+
+transform_terms(F, A, B, C, D, TX, TY) :-
+    get(F, transform, T),
+    (   T == @nil
+    ->  A = 1, B = 0, C = 0, D = 1, TX = 0, TY = 0
+    ;   get(T, xx, A), get(T, xy, B),
+        get(T, yx, C), get(T, yy, D),
+        get(T, tx, TX), get(T, ty, TY)
+    ).
+
+figure_scale(F, Scale) :-
+    transform_terms(F, A, B, C, D, _, _),
+    Scale is sqrt(abs(A*D - B*C)).
 
 
 :- pce_begin_class(graphviz_node(name), xdot_node,
@@ -868,6 +1323,8 @@ route_edge(LabelBG, E, edge(_, _, Route)) :-
 variable(graphviz_attributes, prolog, both,
          "Extra graphviz node attributes, e.g., [shape=ellipse]").
 variable(cluster, graphviz_cluster*, both, "Cluster I am in").
+variable(layout_key, any*, send,
+         "What I show, to find me again in a new layout").
 
 initialise(N, Name:name, Attrs:graphviz_attributes=[prolog]) :->
     "Create an empty node; display graphicals in it"::
@@ -946,6 +1403,24 @@ event(N, Ev:event) :->
         send(@graphviz_node_move_recogniser, event, Ev)
     ->  true
     ;   send_super(N, event, Ev)
+    ).
+
+%   The node that shows the same thing in a new layout of the graph has
+%   the same key.  The name of a node is no good: it is typically its
+%   number in the graph.  Without an explicit key, it is the first line
+%   of the label, which names what the node shows.
+
+layout_key(N, Key:any) :<-
+    "Identity of the node across layouts"::
+    (   get(N, slot, layout_key, Key0),
+        Key0 \== @nil
+    ->  Key = Key0
+    ;   get(N?graphicals, find, message(@arg1, instance_of, text), T)
+    ->  get(T, string, Str),
+        get(Str, value, Text),
+        split_string(Text, "\n", "", [First|_]),
+        atom_string(Key, First)
+    ;   get(N, name, Key)
     ).
 
 :- pce_end_class(graphviz_node).
@@ -1035,6 +1510,8 @@ variable(frame_colour,        [colour],       both, "Colour of the frame").
 variable(frame_width,         num := 1,       both, "Width of the frame").
 variable(frame_radius,        int := 0,       both,
          "Radius of the corners of the frame").
+variable(separate,            bool := @off,   both,
+         "Lay out my members apart, then me as a box").
 
 initialise(C, Name:name, Label:label=[graphical]*,
            Attrs:graphviz_attributes=[prolog]) :->
@@ -1140,6 +1617,21 @@ in_event_area(C, X:int, Y:int) :->
         (   LX =< BX+Margin ; LX >= BX+BW-Margin
         ;   LY =< BY+Margin ; LY >= BY+BH-Margin
         )
+    ).
+
+%   A cluster stands for what the first line of its label names, as a
+%   node does.  When a node is expanded into a cluster with the same
+%   label, as a group in the summary of the call graph, the cluster is
+%   where the node was.
+
+layout_key(C, Key:any) :<-
+    "Identity of the cluster across layouts"::
+    (   get(C, label, T),
+        send(T, instance_of, text)
+    ->  get(T?string, value, Text),
+        split_string(Text, "\n", "", [First|_]),
+        atom_string(Key, First)
+    ;   get(C, name, Key)
     ).
 
 :- pce_end_class(graphviz_cluster).
@@ -1250,6 +1742,15 @@ arrow_head(E, point(X0,Y0), point(X1,Y1)) :-
 variable(natural_zoom, num, both,
          "Preferred zoom for ->fit if the graph fits at this scale").
 variable(fitted, prolog, none, "Transform left by ->fit, or `none'").
+variable(animation, prolog, none, "State of a running ->transition").
+variable(animation_timer, timer*, none, "Timer driving ->transition").
+variable(halo, prolog, none, "State of the fading ->highlight").
+variable(halo_timer, timer*, none, "Timer fading the ->highlight").
+
+class_variable(transition_time, '0.0..', 0.3,
+               "Seconds nodes move to their new place; 0: no animation").
+class_variable(highlight_time, '0.0..', 1.5,
+               "Seconds the halo around a clicked node fades").
 
 class_variable(natural_zoom, num, 1.0,
                "Default preferred zoom for ->fit").
@@ -1260,6 +1761,10 @@ initialise(W, Source:[file]*, Label:[name], Size:[size]) :->
     default(Size,  size(800,600),   TheSize),
     send_super(W, initialise, TheLabel, TheSize),
     send(W, slot, fitted, none),
+    send(W, slot, animation, none),
+    send(W, slot, animation_timer, @nil),
+    send(W, slot, halo, none),
+    send(W, slot, halo_timer, @nil),
     get(W, figure_class, Class),
     Figure =.. [Class, Source],
     new(F, Figure),
@@ -1330,7 +1835,8 @@ resize(W) :->
     (   get(W, slot, fitted, State),
         State \== none,
         get(W?xdot, transform, T),
-        transform_state(T, State)
+        transform_state(T, Now),
+        Now == State
     ->  send(W, fit)
     ;   true
     ).
@@ -1406,6 +1912,354 @@ export_file_name(File0, Format, File) :-
     ->  File = File0
     ;   file_name_extension(File0, Format, File)
     ).
+
+:- pce_group(transition).
+
+%   A graph that is shown again after the user clicked something, such
+%   as a call graph around another predicate, must not leave them
+%   wondering where they are.  ->transition replaces ->fit for that:
+%
+%     - If the old graph was fitted, the new one is fitted as well.
+%       Otherwise the zoom is kept and the graph is placed such that the
+%       node the user clicked (the node nearest to the pointer) stays
+%       where it was.
+%     - The nodes that are in both graphs then move from where they
+%       were to their new place in <-transition_time.  The other nodes,
+%       the edges and the clusters appear when they are there.
+%
+%   The graphviz_figure remembered where its nodes were when it was
+%   cleared (see `graphviz_figure ->remember_layout').  View is a view
+%   state from <-view_state that is restored instead, e.g., to go back
+%   to an earlier view.
+
+transition(W, View:[prolog]) :->
+    "Show a new graph, moving the nodes from where they were"::
+    get(W, xdot, F),
+    (   send(F, instance_of, graphviz_figure),
+        get(F, previous_layout, Previous),
+        send(F, previous_layout, none),
+        Previous = layout(Old, OldThings, Fitted, Scale, Clicked),
+        get(F, problem, @nil),
+        figure_nodes(F, New),
+        common_nodes(Old, New, Common),
+        Common \== []
+    ->  figure_things(F, NewThings),
+        (   View \== @default
+        ->  send(W, view_state, View),
+            Anchor = none
+        ;   Fitted == true
+        ->  send(W, fit),
+            anchor(W, Clicked, OldThings, NewThings, Anchor),
+            keep_anchor(F, Anchor),
+            keep_in_view(W, F)
+        ;   send(F, transform, @nil),
+            (   Scale =\= 1
+            ->  send(F, transform, transform(0.0, Scale))
+            ;   true
+            ),
+            anchor(W, Clicked, OldThings, NewThings, Anchor),
+            keep_anchor(F, Anchor),
+            send(W, slot, fitted, none)
+        ),
+        (   Anchor = Gr-_,              % a halo shows what was clicked
+            memberchk(Clicked-Gr, NewThings)
+        ->  Highlight = Anchor
+        ;   Highlight = none
+        ),
+        send(W, animate, Common, Highlight)
+    ;   (   send(F, instance_of, graphviz_figure)
+        ->  send(F, previous_layout, none)
+        ;   true
+        ),
+        (   View \== @default
+        ->  send(W, view_state, View)
+        ;   send(W, fit)
+        )
+    ).
+
+%   common_nodes(+Old, +New, -Common)
+%
+%   Common is a list Node-OldPlace of the nodes of the new graph that
+%   were in the old one.
+
+common_nodes(Old, New, Common) :-
+    findall(Node-Place,
+            ( member(Key-Node, New),
+              memberchk(Key-Place, Old)
+            ), Common).
+
+%   anchor(+Window, +Clicked, +OldThings, +NewThings, -Anchor)
+%
+%   Anchor is Graphical-OldPlace for what stays where it was: what the
+%   user clicked if it is still there, or else what was nearest to the
+%   pointer.  Anchor is `none` if nothing is in both graphs.
+
+anchor(_W, Clicked, OldThings, NewThings, Gr-Place) :-
+    Clicked \== (-),
+    memberchk(Clicked-Gr, NewThings),
+    memberchk(Clicked-Place, OldThings),
+    !.
+anchor(W, _, OldThings, NewThings, Anchor) :-
+    findall(Gr-Place,
+            ( member(Key-Gr, NewThings),
+              memberchk(Key-Place, OldThings)
+            ), Common),
+    Common \== [],
+    !,
+    focus_point(W, point(FX, FY)),
+    map_list_to_pairs(focus_distance(FX, FY), Common, Pairs),
+    keysort(Pairs, [_-Anchor|_]).
+anchor(_, _, _, _, none).
+
+keep_anchor(_, none) :- !.
+keep_anchor(F, Gr-point(OX, OY)) :-
+    get(Gr?area, center, point(X, Y)),
+    figure_to_view(F, X, Y, VX, VY),
+    DX is round(OX-VX),
+    DY is round(OY-VY),
+    send(F, relative_move, point(DX, DY)).
+
+%   keep_in_view(+Window, +Figure)
+%
+%   Move Figure as little as possible such that it is inside the
+%   visible area of Window, or covers it where it is larger.
+
+keep_in_view(W, F) :-
+    get(F, area, area(FX, FY, FW, FH)),
+    get(W, visible, area(VX, VY, VW, VH)),
+    Margin = 10,
+    in_view(FX, FW, VX, VW, Margin, DX),
+    in_view(FY, FH, VY, VH, Margin, DY),
+    (   DX =:= 0, DY =:= 0
+    ->  true
+    ;   send(F, relative_move, point(DX, DY))
+    ).
+
+in_view(F, FS, V, VS, M, D) :-
+    (   FS =< VS - 2*M                  % fits: keep it inside
+    ->  Lo = V + M - F,                 % move at least this far
+        Hi = V + VS - M - (F + FS)      % and at most this far
+    ;   Lo = V + VS - (F + FS),         % larger: leave no gap
+        Hi = V - F
+    ),
+    D is round(max(Lo, min(Hi, 0))).
+
+%   The point of the window the user looks at: where they clicked, or
+%   else the centre.
+
+focus_point(W, point(X, Y)) :-
+    (   catch(( send(@event, instance_of, event),
+                get(@event, window, EW),
+                EW == W,
+                get(@event, position, W, point(X, Y))
+              ), _, fail)
+    ->  true
+    ;   get(W?visible, center, point(X, Y))
+    ).
+
+anchor(Common, point(FX, FY), Anchor) :-
+    map_list_to_pairs(focus_distance(FX, FY), Common, Pairs),
+    keysort(Pairs, [_-Anchor|_]).
+
+focus_distance(FX, FY, _-point(X, Y), D) :-
+    D is (X-FX)**2 + (Y-FY)**2.
+
+view_state(W, State:prolog) :<-
+    "Zoom and position of the graph, for ->view_state"::
+    get(W, xdot, F),
+    get(F, offset, point(OX, OY)),
+    transform_terms(F, A, B, C, D, TX, TY),
+    State = view(OX, OY, A, B, C, D, TX, TY).
+
+view_state(W, State:prolog) :->
+    "Restore the zoom and position from <-view_state"::
+    State = view(OX, OY, A, B, C, D, TX, TY),
+    get(W, xdot, F),
+    get(F, offset, point(X0, Y0)),
+    DX is OX-X0, DY is OY-Y0,
+    send(F, relative_move, point(DX, DY)),
+    (   A =:= 1, B =:= 0, C =:= 0, D =:= 1, TX =:= 0, TY =:= 0
+    ->  send(F, transform, @nil)
+    ;   new(T, transform),
+        send(T, set, A, B, C, D, TX, TY),
+        send(F, transform, T)
+    ),
+    send(W, slot, fitted, none).
+
+is_fitted(W) :->
+    "True if the graph is as ->fit left it"::
+    get(W, slot, fitted, State),
+    State \== none,
+    get(W?xdot, transform, T),
+    transform_state(T, Now),
+    Now == State.
+
+%   ->animate moves the nodes from their old place on the screen to
+%   their place in the new layout.  Everything else is hidden while
+%   they move.  As the graph is drawn on a timer, ->finish_transition
+%   puts it in its final state at once; this happens before the graph
+%   changes again.
+
+animate(W, Common:prolog, Highlight:[prolog]) :->
+    "Move the nodes of Common to their place, then ->highlight"::
+    default(Highlight, none, Highlight1),
+    get(W, class_variable_value, transition_time, Time),
+    get(W, xdot, F),
+    (   Time > 0
+    ->  findall(m(Node, SX, SY, EX, EY),
+                ( member(Node-point(OX, OY), Common),
+                  view_to_figure(F, OX, OY, SX, SY),
+                  get(Node, center, point(EX, EY))
+                ), Moves),
+        findall(Node, member(Node-_, Common), Moving),
+        get(F, graphicals, Chain),
+        chain_list(Chain, Grs),
+        findall(Gr,
+                ( member(Gr, Grs),
+                  \+ memberchk(Gr, Moving),
+                  get(Gr, displayed, @on)
+                ), Hidden),
+        forall(member(Gr, Hidden), send(Gr, displayed, @off)),
+        forall(member(m(Node, SX, SY, _, _), Moves),
+               send(Node, center, point(SX, SY))),
+        Steps is max(2, round(Time/0.02)),
+        Interval is Time/Steps,
+        send(W, slot, animation,
+             animation(0, Steps, Moves, Hidden, Highlight1)),
+        (   get(W, slot, animation_timer, Timer),
+            Timer \== @nil
+        ->  send(Timer, interval, Interval)
+        ;   new(Timer, timer(Interval, message(W, animation_step))),
+            send(W, slot, animation_timer, Timer)
+        ),
+        send(Timer, start, once)
+    ;   send(W, highlight, Highlight1)
+    ).
+
+%   The timer runs once per step and is started again by the step: a
+%   repeating timer would queue events while dispatching is slow, which
+%   delays other events, such as those of in_pce_thread/1.
+
+animation_step(W) :->
+    "Move the nodes one step"::
+    (   get(W, slot, animation, animation(I0, Steps, Moves, Hidden, HL))
+    ->  I is I0+1,
+        (   I >= Steps
+        ->  send(W, finish_transition)
+        ;   F is I/Steps,
+            E is F*F*(3-2*F),           % ease in and out
+            forall(member(m(Node, SX, SY, EX, EY), Moves),
+                   ( X is SX + (EX-SX)*E,
+                     Y is SY + (EY-SY)*E,
+                     send(Node, center, point(X, Y))
+                   )),
+            send(W, slot, animation,
+                 animation(I, Steps, Moves, Hidden, HL)),
+            get(W, slot, animation_timer, Timer),
+            send(Timer, start, once)
+        )
+    ;   send(W, finish_transition)
+    ).
+
+finish_transition(W) :->
+    "Put the graph in the state ->transition moves it to"::
+    (   get(W, slot, animation_timer, Timer),
+        Timer \== @nil
+    ->  send(Timer, stop)
+    ;   true
+    ),
+    (   get(W, slot, animation, animation(_, _, Moves, Hidden, HL))
+    ->  send(W, slot, animation, none),
+        forall(member(m(Node, _, _, EX, EY), Moves),
+               ( object(Node)
+               ->  send(Node, center, point(EX, EY))
+               ;   true
+               )),
+        forall(member(Gr, Hidden),
+               ( object(Gr)
+               ->  send(Gr, displayed, @on)
+               ;   true
+               )),
+        send(W, highlight, HL)
+    ;   true
+    ).
+
+%   ->highlight draws a halo around what the user clicked when the
+%   graph has settled, which fades away in <-highlight_time.
+
+highlight(W, Anchor:prolog) :->
+    "Put a fading halo around the graphical of Anchor"::
+    send(W, remove_highlight),
+    get(W, class_variable_value, highlight_time, Time),
+    (   Anchor = Gr-_,
+        Time > 0,
+        object(Gr),
+        get(Gr, device, F),
+        F \== @nil
+    ->  get(Gr, area, area(X, Y, GW, GH)),
+        Pad = 6,
+        new(B, box(GW+2*Pad, GH+2*Pad)),
+        send(B, radius, 10),
+        send(B, name, highlight),
+        send(F, display, B, point(X-Pad, Y-Pad)),
+        send(B, hide, Gr),
+        Steps is max(2, round(Time/0.05)),
+        Interval is Time/Steps,
+        send(W, slot, halo, halo(B, 0, Steps)),
+        (   get(W, slot, halo_timer, Timer),
+            Timer \== @nil
+        ->  send(Timer, interval, Interval)
+        ;   new(Timer, timer(Interval, message(W, halo_step))),
+            send(W, slot, halo_timer, Timer)
+        ),
+        send(W, halo_step)
+    ;   true
+    ).
+
+halo_step(W) :->
+    "Fade the halo one step"::
+    (   get(W, slot, halo, halo(B, I, Steps)),
+        object(B)
+    ->  (   I >= Steps
+        ->  send(W, remove_highlight)
+        ;   Alpha is round(255*(1-(I/Steps)**2)),
+            send(B, colour, colour(@default, 255, 140, 0, Alpha)),
+            send(B, pen, 3),
+            FillAlpha is Alpha//4,
+            send(B, fill, colour(@default, 255, 140, 0, FillAlpha)),
+            I1 is I+1,
+            send(W, slot, halo, halo(B, I1, Steps)),
+            get(W, slot, halo_timer, Timer),
+            send(Timer, start, once)
+        )
+    ;   send(W, slot, halo, none)
+    ).
+
+remove_highlight(W) :->
+    "Remove the halo, if any"::
+    (   get(W, slot, halo_timer, Timer),
+        Timer \== @nil
+    ->  send(Timer, stop)
+    ;   true
+    ),
+    (   get(W, slot, halo, halo(B, _, _)),
+        object(B)
+    ->  send(B, destroy)
+    ;   true
+    ),
+    send(W, slot, halo, none).
+
+unlink(W) :->
+    "Stop a running transition"::
+    forall(member(Slot, [animation_timer, halo_timer]),
+           (   get(W, slot, Slot, Timer),
+               Timer \== @nil
+           ->  send(Timer, stop),
+               send(W, slot, Slot, @nil),
+               free(Timer)
+           ;   true
+           )),
+    send_super(W, unlink).
 
 :- pce_end_class(xdot_window).
 

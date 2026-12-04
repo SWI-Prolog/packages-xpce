@@ -592,6 +592,7 @@ test(focus_star, true) :-
     send(V, predicate, user:tv_reach/2),
     wait_for(focus_names(V, Names), memberchk(_-pred(user:tv_reach/2), Names), 10),
     memberchk(Name-pred(user:tv_reach/2), Names),
+    send(V?focus_window, finish_transition), % nodes may still move
     get(V?focus_window?xdot, member, Name, Node),
     get(V?focus_window?xdot?graphicals, find,
         message(@arg1, instance_of, path), Star),
@@ -609,6 +610,7 @@ test(overview_follows, true) :-
     send(V, predicate, user:tv_reach/2),
     wait_for(overview_names(O, Names), memberchk(_-pred(user:tv_reach/2), Names), 10),
     memberchk(Name-pred(user:tv_reach/2), Names),
+    send(O, finish_transition),         % nodes may still move
     get(O?xdot, member, Name, Node),
     get(O?xdot, member, star, Star),
     get(Star, center, point(SX, SY)),

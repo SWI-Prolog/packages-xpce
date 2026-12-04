@@ -1356,7 +1356,7 @@ render(W, Data:prolog) :->
                Graph),
     graphviz_graph_display(X, Graph),   % explains itself if dot fails
     send(W, star),
-    send(W, fit).
+    send(W, transition).
 
 %       The current node stands out by a star behind it, as in
 %       kcachegrind.

@@ -1412,7 +1412,7 @@ overview_item(Model, Children, Expanded, Rep, Ids, G, Item) :-
         format(string(Tip), '~w and the predicates only it uses\n\c
                              Click the label or frame to hide them',
                [Label]),
-        Item = cluster(CId, [label=Label, tooltip=Tip,
+        Item = cluster(CId, [label=Label, tooltip=Tip, separate=true,
                              color='#8090b0', style=rounded],
                        [node(Id, Attrs)|Items])
     ;   Item = node(Id, Attrs)
@@ -2268,7 +2268,8 @@ initialise(W) :->
     send(W, recogniser, @call_graph_window_keys),
     get(W, xdot, X),
     (   send(X, instance_of, graphviz_figure)
-    ->  send(X, movable_nodes, @on)     % dragging moves a predicate
+    ->  send(X, movable_nodes, @on),    % dragging moves a predicate
+        send(X, stable_layout, @on)     % expanding a group keeps the rest
     ;   true
     ),
     send(X, node_clicked, message(W, clicked, @arg1)),
@@ -2399,8 +2400,7 @@ push_view(W) :-
         get(W, hide_utilities, Hide),
         get(W, included_utilities, Included),
         get(W, extracted_utilities, Extracted),
-        get(W?xdot, transform, T),
-        transform_term(T, TT),
+        get(W, view_state, TT),
         get(W, history, History),
         send(W, slot, history,
              [ view(Shown, Expanded, Modules, Hide, Included, Extracted, TT)
@@ -2416,20 +2416,7 @@ restore_view(W, view(Show, Expanded, Modules, Hide, Included, Extracted,
     send(W, slot, hide_utilities, Hide),
     send(W, slot, included_utilities, Included),
     send(W, slot, extracted_utilities, Extracted),
-    send(W, render),
-    (   TT == none
-    ->  true
-    ;   TT = t(A,B,C,D,TX,TY),
-        new(T, transform),
-        send(T, set, A, B, C, D, TX, TY),
-        send(W?xdot, transform, T)
-    ).
-
-transform_term(@nil, none) :- !.
-transform_term(T, t(A,B,C,D,TX,TY)) :-
-    get(T, xx, A), get(T, xy, B),
-    get(T, yx, C), get(T, yy, D),
-    get(T, tx, TX), get(T, ty, TY).
+    send(W, render, TT).
 
 hide_utilities(W, Hide:bool) :->
     "Extract the utilities from the graph or include them all"::
@@ -2477,7 +2464,12 @@ show_modules(W, Show:bool) :->
     send(W, slot, show_modules, Show),
     send(W, render).
 
-render(W) :->
+%   Moving from one view to the next, the nodes move from where they
+%   were, so the user can follow them; see `xdot_window ->transition'.
+%   View is a view state that is restored rather than fitting the graph
+%   or keeping the node the user clicked in place.
+
+render(W, View:[prolog]) :->
     "Lay out and display the graph"::
     get(W, model, Model0),
     (   get(W, show_modules, @off)
@@ -2533,7 +2525,7 @@ render(W) :->
     ->  ignore(send(X, star, n0))
     ;   true
     ),
-    send(W, fit).
+    send(W, transition, View).
 
 %   The cluster of an expanded group in the summary is named after the
 %   node of its predicate and shows group(PI).
