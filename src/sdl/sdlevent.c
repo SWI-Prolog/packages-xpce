@@ -350,6 +350,54 @@ is_cue_alt_key(SDL_Keycode key)
   return key == SDLK_LALT;
 #endif
 }
+
+#ifdef __WINDOWS__
+/* Whether the keyboard layout uses the right Alt key as AltGr.  MSDN:
+ * for such layouts the shift state of VkKeyScanEx() is 6, because the
+ * right Alt key is converted internally into Ctrl+Alt.
+ */
+
+static bool
+layout_has_alt_gr(void)
+{ static bool has_altgr = false;
+  static HKL hkl_old = NULL;
+  HKL hkl = GetKeyboardLayout(0);
+
+  if ( hkl != hkl_old )
+  { hkl_old = hkl;
+    has_altgr = false;
+
+    for(WCHAR ch=0x20; ch<=0xff; ch++)
+    { if ( HIBYTE(VkKeyScanExW(ch, hkl)) == 6 )
+      { has_altgr = true;
+	break;
+      }
+    }
+    DEBUG(NAME_keyboard, Cprintf("has_altgr = %d\n", has_altgr));
+  }
+
+  return has_altgr;
+}
+
+/* Windows sends AltGr as a left Ctrl press followed by a right Alt
+ * press.  SDL drops the fake left Ctrl only if the right Alt message
+ * is already in the queue (SkipAltGrLeftControl()), so now and then
+ * the keys typed with AltGr arrive with Control and the editor sees
+ * \C-] where the user typed `]'.  On a layout with AltGr, take left
+ * Ctrl with right Alt for AltGr alone.
+ */
+
+static SDL_Keymod
+without_altgr_control(SDL_Keymod mod)
+{ if ( (mod & SDL_KMOD_LCTRL) && (mod & SDL_KMOD_RALT) &&
+       layout_has_alt_gr() )
+    mod &= ~SDL_KMOD_LCTRL;
+
+  return mod;
+}
+#else
+#define without_altgr_control(mod) (mod)
+#endif
 static Any grabbing_window = NIL;
 static Any drop_tracking_window = NIL;	/* Window of the last drop_position */
 static float drop_tracking_x, drop_tracking_y; /* its position there */
@@ -1385,7 +1433,7 @@ CtoEvent(SDL_Event *event)
 	    Cprintf("Got SDL_EVENT_KEYMAP_CHANGED\n"));
       fail;
     case SDL_EVENT_KEY_UP:
-      lastmod = event->key.mod;
+      lastmod = without_altgr_control(event->key.mod);
       if ( is_cue_alt_key(event->key.key) )
 	acceleratorCuesFrame(wsid_to_frame(event->key.windowID), false);
       if ( !(keyup = forget_key_down(event->key.scancode)) )
@@ -1442,6 +1490,7 @@ CtoEvent(SDL_Event *event)
       text_keydown_valid = false;
 
       /* Do not signal the meta-key(s) used to create text input */
+      lastmod = without_altgr_control(lastmod);
       lastmod &= ~SDL_KMOD_RALT;
 #ifdef __APPLE__
       lastmod &= ~SDL_KMOD_LALT;
@@ -1502,6 +1551,7 @@ CtoEvent(SDL_Event *event)
 	event->key.mod |= SDL_KMOD_LALT;
 #endif
 
+      event->key.mod = without_altgr_control(event->key.mod);
       lastmod = event->key.mod;
       if ( is_cue_alt_key(event->key.key) )
       { acceleratorCuesFrame(wsid_to_frame(event->key.windowID), true);
