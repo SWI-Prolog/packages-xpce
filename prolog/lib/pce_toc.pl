@@ -111,6 +111,9 @@ image(folder, _,    Image) :-
 
 variable(drag_and_drop, bool := @off, get, "Allow drag-and-drop").
 
+class_variable(restrict_scroll, bool, @on,
+               "Do not scroll the tree out of the window").
+
 initialise(TW) :->
     "Create window and display empty toc_tree"::
     send_super(TW, initialise),
@@ -227,32 +230,6 @@ expand_id(T, Id:any) :->
     send(Node, collapsed, @off).
 
 :- pce_group(scroll).
-
-scroll_vertical(TW,
-                Direction:{forwards,backwards,goto},
-                Unit:{page,file,line},
-                Amount:int) :->
-    "Prevent scrolling too far"::
-    get(TW, visible, VA),
-    get(TW, bounding_box, BB),
-    (   send(VA, inside, BB)
-    ->  true
-    ;   Direction == backwards,
-        get(VA, y, Y),
-        Y < 1
-    ->  true
-    ;   Direction == forwards,
-        get(BB, bottom_side, BBBottom),
-        get(VA, bottom_side, VABottom),
-        VABottom > BBBottom
-    ->  true
-    ;   send_super(TW, scroll_vertical, Direction, Unit, Amount),
-        get(TW, visible, area(_, AY, _, _)),
-        (   AY < 0
-        ->  send(TW, scroll_to, point(0,0))
-        ;   true
-        )
-    ).
 
 normalise_tree(TW, Id:any) :->
     "Make as much as possible of the subtree visible"::

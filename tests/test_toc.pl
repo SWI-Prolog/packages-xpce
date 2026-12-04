@@ -79,4 +79,29 @@ test(select_graphical_id, [NodeSel-BoxSel == @on-(@off)]) :-
     send(P, free),
     send(W, free).
 
+%   A toc_window does not scroll its tree out of view: scrolling left
+%   stops at the origin and scrolling right stops where the end of the
+%   longest label is at the right edge.
+
+test(restrict_scroll, [ [Left, RightOK] == [0, true] ]) :-
+    new(F, frame('Test')),
+    send(F, append, new(W, toc_window)),
+    send(W, size, size(120, 100)),
+    send(W, root, toc_folder(root, root)),
+    send(W, son, root,
+         toc_file('a very long label that does not fit the window', f)),
+    get(W, node, root, Root),
+    send(Root, collapsed, @off),
+    send(F, open),
+    send(W, compute),
+    forall(between(1, 10, _),
+           send(W, scroll_horizontal, backwards, page, 900)),
+    get(W?visible, x, Left),
+    forall(between(1, 10, _),
+           send(W, scroll_horizontal, forwards, page, 900)),
+    get(W, visible, area(X, _, VW, _)),
+    get(W?bounding_box, right_side, BR),
+    (   X+VW =< BR + 1, X > 0 -> RightOK = true ; RightOK = X+VW-BR ),
+    send(F, destroy).
+
 :- end_tests(toc).
