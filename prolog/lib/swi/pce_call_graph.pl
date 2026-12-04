@@ -327,13 +327,14 @@ call_graph_model(Scope, Options, Model) :-
     dynamic_preds(Graph.vertices, Dynamic),
     foreign_preds(Graph.vertices, Foreign),
     db_updates(Graph.external, Dynamic, DB),
+    inlined_preds(Scope, Graph.vertices, Inlined),
     Model = call_graph_model{scope:Scope, home:Home, callers:Callers,
                              callees:Callees, calls:Calls, sccs:SCCs,
                              scc_of:SCCOf, selected:Selected,
                              vertices:Graph.vertices, external:External,
                              external_calls:ExternalCalls,
                              exported:Exported, dynamic:Dynamic,
-                             foreign:Foreign, db:DB,
+                             foreign:Foreign, db:DB, inlined:Inlined,
                              data:Data, data_calls:DataCalls}.
 
 %   data_nodes(+Scope, -Nodes)
@@ -429,6 +430,43 @@ foreign_preds(Vertices, Foreign) :-
               predicate_property(M:Head, foreign)
             ), Pairs),
     list_to_assoc(Pairs, Foreign).
+
+%   inlined_preds(+Scope, +Vertices, -Inlined)
+%
+%   Inlined is an assoc holding the predicates of Vertices for which
+%   goal_expansion/2 or goal_expansion/4 has a clause.  Calls to these
+%   are typically replaced at compile time, so the call graph does not
+%   show them.  The definition is then for running the code on a system
+%   that does not expand.  The goal_expansion clauses that count are
+%   those of the module of the predicate and those of `user` and
+%   `system` in the files of Scope.
+
+inlined_preds(Scope, Vertices, Inlined) :-
+    scope_files(Scope, Files),
+    findall(PI-true,
+            ( member(PI, Vertices),
+              PI = M:Name/Arity,
+              functor(Head, Name, Arity),
+              expanded_by(M, Head, Files)
+            ), Pairs0),
+    sort(Pairs0, Pairs),
+    list_to_assoc(Pairs, Inlined).
+
+expanded_by(M, Head, Files) :-
+    (   EM = M
+    ;   EM = user
+    ;   EM = system
+    ),
+    (   Expansion = goal_expansion(Head, _)
+    ;   Expansion = goal_expansion(Head, _, _, _)
+    ),
+    catch(clause(EM:Expansion, _, Ref), _, fail),
+    (   EM == M
+    ->  true
+    ;   clause_property(Ref, file(File)),
+        memberchk(File, Files)
+    ),
+    !.
 
 %   qp_c_function(+PI, -Function) is semidet.
 %
@@ -1593,6 +1631,10 @@ structure_node_attrs(Model, PI, Attrs) :-
     ;   hook(Model, PI)
     ->  Extra = [fillcolor='#dcf0dc', color='#40a040'],
         Status = hook
+    ;   \+ get_assoc(PI, Model.callers, _),
+        get_assoc(PI, Model.inlined, _)
+    ->  Extra = [style='filled,dashed'],
+        Status = inlined
     ;   \+ get_assoc(PI, Model.callers, _)
     ->  Extra = [fillcolor='#e8e8e8', fontcolor='#808080',
                  style='filled,dashed'],
@@ -1891,6 +1933,8 @@ foreign_text(F, T) :-
 status_text(exported, "Exported").
 status_text(hook,     "Hook: called from outside the file").
 status_text(uncalled, "Not called from the file").
+status_text(inlined,
+            "Calls are replaced by goal_expansion/2 when compiled").
 
 %   name_list(+Home, +PIs, -Text) is det.
 %

@@ -93,6 +93,12 @@ opt(_, _).
 % attr_unify_hook/2 is a hook, although it is not multifile.
 attr_unify_hook(_, _).
 
+% Calls to inl/0 are expanded away.  It is defined for systems that do
+% not expand.
+goal_expansion(inl, true).
+inl.
+uses_inl :- inl.
+
 % Declarations of library(qpforeign) are hidden.
 foreign_resource(test_resource, [c_twice]).
 foreign(c_twice, c, twice(+integer, [-integer])).
@@ -327,6 +333,9 @@ test(node_tooltip, Rows == [recursion(1)]) :-
     memberchk(tooltip=tip(_, Rows), Attrs).
 test(status_tooltip, Status == "Not called from the file") :-
     node_tip(structure, hub/0, tip(_, _, Pairs, _)),
+    memberchk("Status"-Status, Pairs).
+test(inlined, Status == "Calls are replaced by goal_expansion/2 when compiled") :-
+    node_tip(structure, inl/0, tip(_, _, Pairs, _)),
     memberchk("Status"-Status, Pairs).
 test(xref_hook, Status == "Hook: called from outside the file") :-
     node_tip(structure, attr_unify_hook/2, tip(_, _, Pairs, _)),
