@@ -46,11 +46,14 @@ Run with:
 :- use_module(library(pce)).
 :- use_module(library(plunit)).
 :- use_module(library(xdot)).
+:- use_module(library(tab_frame), []).    % split_handle
 :- use_module(library(graphviz_graph), [graphviz_graph_display/2]).
 
 test_xdot :-
     run_tests([ xdot_labels,
-                xdot_transition
+                xdot_transition,
+                xdot_toolbar,
+                xdot_separate
               ]).
 
 :- begin_tests(xdot_labels, [condition(has_dot)]).
@@ -324,6 +327,27 @@ click(W, Label) :-
 
 %   Expanding a node into a cluster that is laid out separately leaves
 %   the order of the other nodes as it was.
+
+%   The toolbar floats in the upper-right corner, left of the grip that
+%   a pane shows there.
+
+:- begin_tests(xdot_toolbar).
+
+test(clear_of_grip, [ true(TX+TW =< GX), true(TX+TW > VW-60) ]) :-
+    new(W, xdot_window),
+    send(W, size, size(500, 300)),
+    get(W, view_tools, Tools),
+    send(W, toolbar, Tools),
+    send(W, display_fixed, new(G, split_handle)),
+    send(G, place, W),
+    send(W, resize),
+    get(W, toolbar, TB),
+    get(TB, area, area(TX, _, TW, _)),
+    get(G, x, GX),
+    get(W, visible, area(_, _, VW, _)),
+    free(W).
+
+:- end_tests(xdot_toolbar).
 
 :- begin_tests(xdot_separate, [condition(has_dot)]).
 

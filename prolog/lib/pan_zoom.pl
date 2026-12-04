@@ -32,7 +32,9 @@
     POSSIBILITY OF SUCH DAMAGE.
 */
 
-:- module(pan_zoom, []).
+:- module(pan_zoom,
+          [ zoom_figure/4               % +Figure, +WindowX, +WindowY, +Scale
+          ]).
 :- use_module(library(pce)).
 
 /** <module> Pan and zoom recogniser for figures
@@ -121,6 +123,16 @@ zoom_by(Ev, S0) :-
     get(Ev, receiver, F),
     get(F, window, Win),
     get(Ev, position, Win, point(WX, WY)),
+    zoom_figure(F, WX, WY, S0).
+
+%!  zoom_figure(+Figure, +X, +Y, +Scale) is det.
+%
+%   Scale Figure by Scale around the point X,Y of its window, within the
+%   limits of zoom_by/2.  This is what zooming with the wheel does, for
+%   a button that zooms around the centre of the window.
+
+zoom_figure(F, WX, WY, S0) :-
+    get(F, window, Win),
     get(F, position, point(FX, FY)),
     X is WX - FX,                       % cursor in figure-origin coord
     Y is WY - FY,
@@ -140,7 +152,7 @@ zoom_by(Ev, S0) :-
     TY is S*TY0 + (1-S)*Y,
     send(T, set, A, B, C, D, TX, TY),
     send(F, transform, T).
-zoom_by(_, _).
+zoom_figure(_, _, _, _).
 
 %!  limit_zoom(+S0, +Zoom, +FigW, +FigH, +ViewW, +ViewH, -S) is det.
 %

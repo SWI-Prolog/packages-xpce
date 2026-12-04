@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Full call graph: a tree of nodes (24x24, symbolic) -->
+  <rect x="2.5" y="9.5" width="5" height="5" rx="1" fill="currentColor"/>
+  <rect x="16.5" y="2.5" width="5" height="5" rx="1" fill="currentColor"/>
+  <rect x="16.5" y="9.5" width="5" height="5" rx="1" fill="currentColor"/>
+  <rect x="16.5" y="16.5" width="5" height="5" rx="1" fill="currentColor"/>
+  <path d="M7.5 12 C11 12 12 5 16.5 5 M7.5 12 H16.5 M7.5 12 C11 12 12 19 16.5 19" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+</svg>

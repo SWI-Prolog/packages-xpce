@@ -815,6 +815,15 @@ test(summary_memory,
     get(Str, value, Text),
     free(F).
 
+%   The call graph has the toolbar of all graph viewers.
+
+test(graph_toolbar, Names == [zoom_out, zoom_in, fit, export]) :-
+    profiler(F),
+    get(F, window, prof_graph, G),
+    get(G?toolbar?tools, map, @arg1?name, Chain),
+    chain_list(Chain, Names),
+    free(F).
+
 :- end_tests(profiler).
 
 %   detail_row(+Details, +RowIndex, -Values)

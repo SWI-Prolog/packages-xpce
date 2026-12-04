@@ -578,6 +578,106 @@ test(back, [ condition(has_dot),
     send(W, event, Ev),
     get(W, shown, Shown3),
     free(W).
+%   Showing the view that is shown changes nothing, so a second click
+%   on a predicate does not take a second Back.  Forward undoes Back
+%   until the user goes elsewhere.
+
+test(same_view_once, [condition(has_dot), Depth == 1]) :-
+    model(Model),
+    new(W, call_graph_window),
+    send(W, model, Model),
+    send(W, show, overview),
+    send(W, show, focus(test_call_graph_view:g1/0)),
+    send(W, show, focus(test_call_graph_view:g1/0)),
+    get(W, history, History),
+    length(History, Depth),
+    free(W).
+test(forward, [ condition(has_dot),
+                [Back, Forward, Future] ==
+                [overview, focus(test_call_graph_view:g1/0), []] ]) :-
+    model(Model),
+    new(W, call_graph_window),
+    send(W, model, Model),
+    send(W, show, overview),
+    send(W, show, focus(test_call_graph_view:g1/0)),
+    send(W, back),
+    get(W, shown, Back),
+    send(W, forward),
+    get(W, shown, Forward),
+    send(W, back),
+    send(W, show, sccs),
+    get(W, future, Future),
+    free(W).
+
+%   The toolbar says what can be done: Back only with a view to go back
+%   to, the shown view selected and the module and utility switches
+%   only for the full graph and its summary.  Clicking a tool does what
+%   it says.
+
+test(toolbar, [ condition(has_dot),
+                [ Back0, Back1, Selected, Modules, Shown ] ==
+                [ @off, @on, [sccs], @off, overview ] ]) :-
+    model(Model),
+    new(W, call_graph_window),
+    send(W, model, Model),
+    send(W, show, overview),
+    get(W, toolbar, TB),
+    get(TB, tool, back, B),
+    get(B, is_active, Back0),
+    send(W, show, sccs),
+    send(W, finish_transition),
+    get(B, is_active, Back1),
+    findall(V, ( member(V, [overview, structure, sccs]),
+                 get(TB, tool, V, T),
+                 get(T, member, selection, Sel),
+                 get(Sel, displayed, @on)
+               ), Selected),
+    get(TB, tool, modules, M),
+    get(M, is_active, Modules),
+    send(B, execute),
+    get(W, shown, Shown),
+    free(W).
+test(zoom_tool, [condition(has_dot), true(Z1 > Z0)]) :-
+    model(Model),
+    new(W, call_graph_window),
+    send(W, model, Model),
+    send(W, show, structure),
+    send(W, finish_transition),
+    scale(W, Z0),
+    get(W?toolbar, tool, zoom_in, T),
+    send(T, execute),
+    scale(W, Z1),
+    free(W).
+
+%   The export tool opens its popup through a popup_gesture: only that
+%   ->execute's the item chosen in it.  Opening the popup by hand showed
+%   the menu, but choosing a format did nothing.
+
+test(export_tool, [ condition(has_dot),
+                    [Receiver, Selector, Formats] == [W, export_as, [pdf, svg]]
+                  ]) :-
+    model(Model),
+    new(W, call_graph_window),
+    send(W, model, Model),
+    send(W, show, structure),
+    get(W?toolbar, tool, export, T),
+    get(T?all_recognisers, find, message(@arg1, instance_of, popup_gesture),
+        G),
+    get(G, popup, P),
+    get(P, message, Msg),
+    get(Msg, receiver, Receiver),
+    get(Msg, selector, Selector),
+    get(P?members, map, @arg1?value, FC),
+    chain_list(FC, Formats),
+    free(W).
+
+scale(W, Z) :-
+    get(W?xdot, transform, T),
+    (   T == @nil
+    ->  Z = 1
+    ;   get(T, xx, Z)
+    ).
+
 %   The legend is the call graph of a file whose predicates are named
 %   after how they are shown.  Check that they are.
 

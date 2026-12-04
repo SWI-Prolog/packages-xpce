@@ -1419,7 +1419,16 @@ initialise(W) :->
                 menu_item(edit,
                           message(W, edit, @arg1),
                           condition := message(W, can_edit, @arg1))
-              ]).
+              ]),
+    get(W, view_tools, ViewTools),
+    send(W, toolbar,
+         [ tool(usual_selection, 'tool/graph-filter.svg',
+                message(W, usual_selection),
+                'Show the usual selection, not all relatives',
+                [active(message(W, can_usual_selection))]),
+           separator
+         | ViewTools
+         ]).
 
 %   The call patterns may take seconds for a predicate with many
 %   variants.  They are computed in a thread while the window shows the
@@ -1729,7 +1738,16 @@ initialise(W) :->
                 menu_item(edit,
                           message(W, edit, @arg1),
                           condition := message(W, can_edit, @arg1))
-              ]).
+              ]),
+    get(W, view_tools, ViewTools),
+    send(W, toolbar,
+         [ tool(collapse_all, 'tool/graph-collapse.svg',
+                message(W, collapse_all),
+                'Collapse all groups',
+                [active(message(W, can_collapse_all))]),
+           separator
+         | ViewTools
+         ]).
 
 recompute(W) :->
     "Compute the overview again"::
@@ -1855,6 +1873,13 @@ star_predicate(W) :->
         \+ sub_atom(Name, 0, _, _, cluster_)
     ->  ignore(send(X, star, Name))
     ;   send(X, unstar)
+    ).
+
+can_collapse_all(W) :->
+    "True if some group is expanded"::
+    (   \+ get(W, expanded, [])
+    ->  true
+    ;   \+ get(W, auto, [])
     ).
 
 collapse_all(W) :->

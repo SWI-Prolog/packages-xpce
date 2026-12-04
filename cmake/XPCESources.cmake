@@ -165,6 +165,7 @@ set(XPCE_DATA_prolog_lib area.pl autowin.pl dragdict.pl dragdrop.pl
     pce_emacs.pl pce_float_item.pl pce_font_item.pl pce_grapher.pl
     pce_graphical_browser.pl pce_helper.pl pce_help_file.pl pce_history.pl
     pce_filter_item.pl pce_icon_button.pl pce_pin_button.pl
+    overlay_toolbar.pl
     pce_identifier_item.pl pce_image_browser.pl pce_image_item.pl
     pce_image.pl pce_main.pl pce_manual.pl pce_meta.pl pce_html_manual.pl
     pce_class_doc.pl pldoc_xpce.pl
@@ -339,7 +340,11 @@ set(XPCE_DATA_bitmaps_tool
     copy.svg distribute.svg open.svg print.svg undo.svg cut.svg
     duplicate.svg paste.svg save.svg trashcan.svg ex_up.svg ex_down.svg
     nav-forward.svg nav-backward.svg user.svg clear-text.svg wipe.svg
-    newdir.svg drag-pane.svg close-tab.svg new-tab.svg pipette.svg)
+    newdir.svg drag-pane.svg close-tab.svg new-tab.svg pipette.svg
+    graph-back.svg graph-forward.svg graph-fit.svg graph-zoom-in.svg
+    graph-zoom-out.svg graph-summary.svg graph-full.svg graph-recursion.svg
+    graph-modules.svg graph-utilities.svg graph-export.svg graph-legend.svg
+    graph-collapse.svg graph-filter.svg)
 
 set(XPCE_DATA_bitmaps_logo
     New_Unicode_logo.svg)

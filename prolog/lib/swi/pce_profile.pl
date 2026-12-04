@@ -1287,7 +1287,9 @@ initialise(W) :->
                 menu_item(info, message(W, info, @arg1),
                           condition := message(W, has_info, @arg1))
               ]),
-    send(X, node_popup, P).
+    send(X, node_popup, P),
+    get(W, view_tools, Tools),
+    send(W, toolbar, Tools).
 
 unlink(W) :->
     send(@prof_graphs, delete_all, W),

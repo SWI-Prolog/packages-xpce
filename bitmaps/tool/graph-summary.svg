@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Summary: a node and a group of nodes it stands for (24x24, symbolic) -->
+  <rect x="2.5" y="9.5" width="6" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="11.5" y="3.5" width="10" height="17" rx="3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.2 2"/>
+  <rect x="14" y="6.5" width="5" height="4" rx="1" fill="currentColor"/>
+  <rect x="14" y="13.5" width="5" height="4" rx="1" fill="currentColor"/>
+  <path d="M8.5 12 H11.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

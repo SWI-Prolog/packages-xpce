@@ -738,6 +738,39 @@ test(focus_other, Current-Patterns == (test_idg_viewer:tv_edge/2)-[]) :-
     findall(P, (member(_-P, Names), P = pattern(_, _)), Patterns),
     free(V).
 
+%   The tools of the graphs are active when they can do something:
+%   "Collapse all" while a group is expanded, "Show the usual selection"
+%   after "Show them all".
+
+test(overview_toolbar, Active-Inactive == (@on)-(@off)) :-
+    viewer(V),
+    get(V, overview, O),
+    send(V, predicate, test_idg_viewer:tv_edge/2),
+    wait_for(overview_names(O, N0),
+             memberchk(_-pred(test_idg_viewer:tv_edge/2), N0), 10),
+    click(O, module(user)),
+    wait_for(overview_names(O, N1), memberchk(_-file(_), N1), 10),
+    get(O?toolbar, tool, collapse_all, T),
+    get(T, is_active, Active),
+    send(T, execute),
+    wait_for(overview_names(O, N2), \+ memberchk(_-file(_), N2), 10),
+    get(T, is_active, Inactive),
+    free(V).
+test(focus_toolbar, Before-During-After-ShowAll == (@off)-(@on)-(@off)-[]) :-
+    viewer(V),
+    get(V, focus_window, W),
+    get(W?toolbar, tool, usual_selection, T),
+    get(T, is_active, Before),
+    get(V, predicate, PI),
+    send(W, slot, show_all, [up-PI]),
+    send(W, update_toolbar),
+    get(T, is_active, During),
+    send(T, execute),
+    get(W, show_all, ShowAll),
+    send(W, update_toolbar),
+    get(T, is_active, After),
+    free(V).
+
 :- end_tests(idg_viewer).
 
 

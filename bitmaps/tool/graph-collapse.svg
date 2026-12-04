@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Collapse all: the groups fold back into one node each (24x24, symbolic) -->
+  <rect x="8.5" y="8.5" width="7" height="7" rx="1.5" fill="currentColor"/>
+  <path d="M3 3 L7 7 M7 3.5 V7 H3.5 M21 3 L17 7 M17 3.5 V7 H20.5 M3 21 L7 17 M7 20.5 V17 H3.5 M21 21 L17 17 M17 20.5 V17 H20.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -2236,6 +2236,8 @@ variable(extractable, prolog, get,
          "Ids of the nodes that may be extracted as a utility").
 variable(history, prolog, get,
          "Views to go back to, the most recent first").
+variable(future, prolog, get,
+         "Views to go forward to after ->back, the next first").
 variable(restoring, prolog, none,
          "View that ->show restores, or `none'").
 
@@ -2264,6 +2266,7 @@ initialise(W) :->
     send(W, slot, extracted_utilities, []),
     send(W, slot, extractable, []),
     send(W, slot, history, []),
+    send(W, slot, future, []),
     send(W, slot, restoring, none),
     send(W, recogniser, @call_graph_window_keys),
     get(W, xdot, X),
@@ -2273,6 +2276,8 @@ initialise(W) :->
     ;   true
     ),
     send(X, node_clicked, message(W, clicked, @arg1)),
+    get(W, tools, Tools),
+    send(W, toolbar, Tools),
     new(P, popup),
     send_list(P, append,
               [ menu_item(focus, message(W, focus_node, @arg1),
@@ -2306,9 +2311,11 @@ initialise(W) :->
     send(BP, update_message, message(W, update_background_popup, BP)),
     send_list(BP, append,
               [ menu_item(back, message(W, back), 'Back',
-                          condition := W?history \== []),
+                          condition := message(W, can_go_back)),
+                menu_item(forward, message(W, forward), 'Forward',
+                          condition := message(W, can_go_forward)),
                 menu_item(fit, message(W, fit), 'Fit in window'),
-                menu_item(legend, message(@prolog, show_legend),
+                menu_item(legend, message(W, show_legend),
                           'Legend and help',
                           end_group := @on),
                 menu_item(edit_file, message(W, edit_file), 'Edit',
@@ -2321,18 +2328,75 @@ initialise(W) :->
                           message(W, hide_utilities, W?hide_utilities?negate),
                           condition := message(@prolog, structure_view, W),
                           end_group := @on),
-                menu_item(structure, message(W, show, structure),
+                menu_item(structure, message(W, view, structure),
                           'Full call graph',
                           condition := W?shown \== structure),
-                menu_item(overview, message(W, show, overview),
+                menu_item(overview, message(W, view, overview),
                           'Call graph summary',
                           condition := W?shown \== overview),
-                menu_item(sccs, message(W, show, sccs),
+                menu_item(sccs, message(W, view, sccs),
                           'Recursion',
                           condition := W?shown \== sccs,
                           end_group := @on),
                 Export
               ]).
+
+%   The toolbar goes back and forward, switches between the summary,
+%   the full graph and the recursion, shows or hides the other modules
+%   and the utilities, zooms, exports and opens the legend.
+
+tools(W, Tools:prolog) :<-
+    "Tools for the toolbar"::
+    get(W, view_tools, ViewTools),
+    Structure = message(W, is_structure_view),
+    append([ [ tool(back, 'tool/graph-back.svg', message(W, back),
+                    'Back (Alt+\u2190)',
+                    [active(message(W, can_go_back))]),
+               tool(forward, 'tool/graph-forward.svg', message(W, forward),
+                    'Forward (Alt+\u2192)',
+                    [active(message(W, can_go_forward))]),
+               separator,
+               tool(overview, 'tool/graph-summary.svg',
+                    message(W, view, overview), 'Call graph summary',
+                    [selected(W?shown == overview)]),
+               tool(structure, 'tool/graph-full.svg',
+                    message(W, view, structure), 'Full call graph',
+                    [selected(W?shown == structure)]),
+               tool(sccs, 'tool/graph-recursion.svg',
+                    message(W, view, sccs), 'Recursion',
+                    [selected(W?shown == sccs)]),
+               separator,
+               tool(modules, 'tool/graph-modules.svg',
+                    message(W, show_modules, W?show_modules?negate),
+                    'Show the other modules',
+                    [active(Structure), selected(W?show_modules == @on)]),
+               tool(utilities, 'tool/graph-utilities.svg',
+                    message(W, hide_utilities, W?hide_utilities?negate),
+                    'Take the utilities out of the graph',
+                    [active(Structure), selected(W?hide_utilities == @on)]),
+               separator
+             ],
+             ViewTools,
+             [ tool(legend, 'tool/graph-legend.svg',
+                    message(W, show_legend), 'Legend and help')
+             ]
+           ], Tools).
+
+is_structure_view(W) :->
+    "True if showing the full graph or its summary"::
+    structure_view(W).
+
+show_legend(_W) :->
+    "Show what the shapes and colours mean"::
+    show_legend.
+
+view(W, Show:prolog) :->
+    "Show another view, in the viewer if I am in one"::
+    (   get(W, frame, F),
+        send(F, instance_of, call_graph_viewer)
+    ->  send(F, show, Show)             % also sets the label
+    ;   send(W, show, Show)
+    ).
 
 update_background_popup(W, P:popup) :->
     "Label the items that toggle modules and utilities"::
@@ -2354,17 +2418,24 @@ model(W, Model:prolog) :->
     "Set the model"::
     send(W, slot, model, Model),
     send(W, slot, history, []),
+    send(W, slot, future, []),
     send(W, slot, shown, -).
 
 %   ->show remembers the view it replaces, so ->back can return to it
 %   as the user left it: with the groups they expanded, the utilities
 %   they included or extracted and the zoom and scroll position.
+%   Showing what is shown changes nothing, so it is not remembered: a
+%   second click on a predicate does not take a second ->back.
 
 show(W, Show:prolog) :->
     "Show focus(PI) or sccs"::
     get(W, slot, restoring, Restore),
-    (   Restore == none
+    (   Restore == none,
+        get(W, shown, Show)
+    ->  true
+    ;   Restore == none
     ->  push_view(W),
+        send(W, slot, future, []),
         send(W, slot, shown, Show),
         (   Show == overview            % other modules are clutter here
         ->  get(W, model, Model),
@@ -2383,30 +2454,50 @@ back(W) :->
     "Show the view before the current one again"::
     get(W, history, [View|Rest]),
     send(W, slot, history, Rest),
+    (   current_view(W, Current)
+    ->  get(W, future, Future),
+        send(W, slot, future, [Current|Future])
+    ;   true
+    ),
+    go_to_view(W, View).
+
+can_go_back(W) :->
+    "True if there is a view to go ->back to"::
+    get(W, history, [_|_]).
+
+can_go_forward(W) :->
+    "True if there is a view to go ->forward to"::
+    get(W, future, [_|_]).
+
+forward(W) :->
+    "Show the view left by ->back again"::
+    get(W, future, [View|Rest]),
+    send(W, slot, future, Rest),
+    push_view(W),
+    go_to_view(W, View).
+
+go_to_view(W, View) :-
     send(W, slot, restoring, View),
     View = view(Show, _, _, _, _, _, _),
-    (   get(W, frame, F),
-        send(F, instance_of, call_graph_viewer)
-    ->  send(F, show, Show)             % also sets the label
-    ;   send(W, show, Show)
-    ).
+    send(W, view, Show).
 
 push_view(W) :-
-    get(W, shown, Shown),
-    (   Shown == (-)
-    ->  true
-    ;   get(W, expanded, Expanded),
-        get(W, show_modules, Modules),
-        get(W, hide_utilities, Hide),
-        get(W, included_utilities, Included),
-        get(W, extracted_utilities, Extracted),
-        get(W, view_state, TT),
-        get(W, history, History),
-        send(W, slot, history,
-             [ view(Shown, Expanded, Modules, Hide, Included, Extracted, TT)
-             | History
-             ])
+    (   current_view(W, View)
+    ->  get(W, history, History),
+        send(W, slot, history, [View|History])
+    ;   true
     ).
+
+current_view(W, view(Shown, Expanded, Modules, Hide, Included, Extracted,
+                     TT)) :-
+    get(W, shown, Shown),
+    Shown \== (-),
+    get(W, expanded, Expanded),
+    get(W, show_modules, Modules),
+    get(W, hide_utilities, Hide),
+    get(W, included_utilities, Included),
+    get(W, extracted_utilities, Extracted),
+    get(W, view_state, TT).
 
 restore_view(W, view(Show, Expanded, Modules, Hide, Included, Extracted,
                      TT)) :-
@@ -2960,6 +3051,10 @@ help_pairs([ "Click a predicate"   - "Show the graph around it",
              "Wheel or pinch"      - "Zoom",
              "Home"                - "Fit the graph in the window",
              "Backspace, Alt-\u2190" - "Back to the previous view",
+             "Alt-\u2192"          - "Forward again after going back",
+             "Toolbar (top right)" - "Back, forward, the views, modules, \c
+                                      utilities, zoom, export and this \c
+                                      help",
              "Right-click"         - "Menu of a node, call count or the \c
                                       background",
              "Utilities"           - "Leaves called from many places; \c
@@ -2973,6 +3068,7 @@ make_call_graph_window_keys(KB) :-
     new(KB, key_binding(call_graph_window)),
     send_list(KB,
               [ function('\\e<cursor_left>', message(@receiver, back)),
+                function('\\e<cursor_right>', message(@receiver, forward)),
                 function('BS', message(@receiver, back))
               ]),
     send(KB, apply_user_bindings).

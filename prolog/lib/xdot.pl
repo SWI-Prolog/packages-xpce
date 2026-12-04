@@ -38,6 +38,7 @@
           ]).
 :- use_module(library(pce)).
 :- use_module(library(pan_zoom)).
+:- use_module(library(overlay_toolbar), []).
 :- use_module(library(graphviz_layout)).
 :- use_module(library(option)).
 :- use_module(library(lists)).
@@ -1832,6 +1833,10 @@ fit(W) :->
 resize(W) :->
     "Fit the graph to the new size if the user did not move it"::
     send_super(W, resize),
+    (   get(W, toolbar, TB)
+    ->  send(TB, place)
+    ;   true
+    ),
     (   get(W, slot, fitted, State),
         State \== none,
         get(W?xdot, transform, T),
@@ -1868,6 +1873,71 @@ scale_to_fit(W, F:xdot) :->
         send(F, transform, T)
     ;   true
     ).
+
+:- pce_group(toolbar).
+
+%   A toolbar floats in the upper-right corner, made of the tools that
+%   ->toolbar is given.  <-view_tools are the tools every graph has:
+%   zoom, fit and export.  A viewer adds its own, for example to go
+%   back or to switch between views.  See library(overlay_toolbar).
+
+toolbar(W, Tools:prolog) :->
+    "Show a toolbar of Tools, tool(Name,Icon,Message,Help[,Options])"::
+    (   get(W, toolbar, Old)
+    ->  send(Old, destroy)
+    ;   true
+    ),
+    new(TB, overlay_toolbar),
+    forall(member(Tool, Tools), append_tool(TB, Tool)),
+    send(W, display_fixed, TB),
+    send(TB, place),
+    send(TB, update).
+
+toolbar(W, TB:overlay_toolbar) :<-
+    "The toolbar, if there is one"::
+    get(W?fixed_graphicals, find,
+        message(@arg1, instance_of, overlay_toolbar), TB).
+
+update_toolbar(W) :->
+    "Show whether the tools are active and selected"::
+    (   get(W, toolbar, TB)
+    ->  send(TB, update)
+    ;   true
+    ).
+
+view_tools(W, Tools:prolog) :<-
+    "Tools to zoom, fit and export the graph"::
+    Out is 1/1.25,
+    get(W, export_popup, Export),
+    Tools = [ tool(zoom_out, 'tool/graph-zoom-out.svg',
+                   message(W, zoom, Out), 'Zoom out'),
+              tool(zoom_in, 'tool/graph-zoom-in.svg',
+                   message(W, zoom, 1.25), 'Zoom in'),
+              tool(fit, 'tool/graph-fit.svg', message(W, fit),
+                   'Fit in window (Home)'),
+              tool(export, 'tool/graph-export.svg', Export,
+                   'Export as PDF or SVG')
+            ].
+
+append_tool(TB, separator) :-
+    !,
+    send(TB, append, separator).
+append_tool(TB, tool(Name, Icon, Message, Help)) :-
+    !,
+    append_tool(TB, tool(Name, Icon, Message, Help, [])).
+append_tool(TB, tool(Name, Icon, Message, Help, Options)) :-
+    (   memberchk(active(Active), Options) -> true ; Active = @nil ),
+    (   memberchk(selected(Sel), Options) -> true ; Sel = @nil ),
+    send(TB, append,
+         overlay_tool(Name, Icon, Message, Help, Active, Sel)).
+
+zoom(W, Factor:num) :->
+    "Zoom by Factor around the centre of the window"::
+    get(W, xdot, F),
+    get(W, visible, area(X, Y, VW, VH)),
+    CX is X + VW/2, CY is Y + VH/2,
+    zoom_figure(F, CX, CY, Factor).
+
 
 :- pce_group(export).
 
@@ -1975,7 +2045,8 @@ transition(W, View:[prolog]) :->
         ->  send(W, view_state, View)
         ;   send(W, fit)
         )
-    ).
+    ),
+    send(W, update_toolbar).
 
 %   common_nodes(+Old, +New, -Common)
 %

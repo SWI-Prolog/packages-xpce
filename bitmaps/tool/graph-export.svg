@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Export the graph to a file (24x24, symbolic) -->
+  <path d="M12 14.5 V3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7.5 8 L12 3.5 L16.5 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5 11.5 H4.5 A1 1 0 0 0 3.5 12.5 V19.5 A1 1 0 0 0 4.5 20.5 H19.5 A1 1 0 0 0 20.5 19.5 V12.5 A1 1 0 0 0 19.5 11.5 H19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

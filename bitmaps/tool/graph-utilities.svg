@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Utilities: a wrench, for the small helpers taken out of the graph (24x24, symbolic) -->
+  <path d="M14.8 3.4 A5 5 0 0 0 9.6 10.1 L3.6 16.1 A2.1 2.1 0 0 0 6.6 19.1 L12.6 13.1 A5 5 0 0 0 19.3 7.9 L16.4 10.8 L13.6 10.1 L12.9 7.3 Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
