@@ -395,8 +395,24 @@ without_altgr_control(SDL_Keymod mod)
 
   return mod;
 }
+
+/* Alt+numpad digits are the Windows way to type a character by its
+ * code: Windows sends the text when Alt is released.  The keypad keys
+ * themselves must give no event.  They would arrive as Meta with the
+ * cursor keys of the keypad, and a terminal would send its client an
+ * escape sequence for each of them ahead of the character.
+ */
+
+static bool
+is_alt_numpad_key(const SDL_KeyboardEvent *ev)
+{ return ( ev->scancode >= SDL_SCANCODE_KP_1 &&
+	   ev->scancode <= SDL_SCANCODE_KP_0 &&
+	   (ev->mod & SDL_KMOD_ALT) &&
+	   !(ev->mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI)) );
+}
 #else
 #define without_altgr_control(mod) (mod)
+#define is_alt_numpad_key(ev) false
 #endif
 static Any grabbing_window = NIL;
 static Any drop_tracking_window = NIL;	/* Window of the last drop_position */
@@ -1555,6 +1571,12 @@ CtoEvent(SDL_Event *event)
       lastmod = event->key.mod;
       if ( is_cue_alt_key(event->key.key) )
       { acceleratorCuesFrame(wsid_to_frame(event->key.windowID), true);
+	fail;
+      }
+      if ( is_alt_numpad_key(&event->key) )
+      { DEBUG(NAME_keyboard,
+	      Cprintf("Ignoring Alt+numpad key, scancode=%d\n",
+		      event->key.scancode));
 	fail;
       }
       menubar_key_time = 0;
