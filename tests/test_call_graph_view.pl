@@ -538,6 +538,37 @@ test(group_clicks, [ condition(has_dot),
     send(W, clicked, N1),               % the predicate in the cluster
     get(W, shown, Shown),
     free(W).
+%   ->back returns to the summary as it was before the click, with the
+%   group still expanded; Backspace does the same.
+
+test(back, [ condition(has_dot),
+             [Shown1, Depth, Shown2, Expanded, Empty, Shown3] ==
+             [ focus(test_call_graph_view:g1/0), 1,
+               overview, [test_call_graph_view:g1/0], [],
+               overview ] ]) :-
+    model(Model),
+    new(W, call_graph_window),
+    send(W, model, Model),
+    send(W, show, overview),
+    send(W, slot, expanded, [test_call_graph_view:g1/0]),
+    send(W, render),
+    get(W, ids, Ids),
+    node_id(Ids, g1/0, Id),
+    get(W?xdot, member, Id, N),
+    send(W, clicked, N),
+    get(W, shown, Shown1),
+    get(W, history, History),
+    length(History, Depth),
+    send(W, back),
+    get(W, shown, Shown2),
+    get(W, expanded, Expanded),
+    get(W, history, Empty),
+    get(W?xdot, member, Id, N2),
+    send(W, clicked, N2),
+    new(Ev, event('BS', W)),            % Backspace goes back as well
+    send(W, event, Ev),
+    get(W, shown, Shown3),
+    free(W).
 test(edge_popup, [condition(has_dot), Labels == ["Call hub/0 \u2192 lr/1"]]) :-
     model(Model),
     new(W, call_graph_window),

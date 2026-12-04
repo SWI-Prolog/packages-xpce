@@ -2190,6 +2190,10 @@ variable(extracted_utilities, prolog, get,
 variable(utilities, prolog, get, "Ids of the extracted utility nodes").
 variable(extractable, prolog, get,
          "Ids of the nodes that may be extracted as a utility").
+variable(history, prolog, get,
+         "Views to go back to, the most recent first").
+variable(restoring, prolog, none,
+         "View that ->show restores, or `none'").
 
 class_variable(utility_fan_in, '2..', 5,
                "Nodes called from this many nodes are utilities").
@@ -2215,6 +2219,9 @@ initialise(W) :->
     send(W, slot, utilities, []),
     send(W, slot, extracted_utilities, []),
     send(W, slot, extractable, []),
+    send(W, slot, history, []),
+    send(W, slot, restoring, none),
+    send(W, recogniser, @call_graph_window_keys),
     get(W, xdot, X),
     (   send(X, instance_of, graphviz_figure)
     ->  send(X, movable_nodes, @on)     % dragging moves a predicate
@@ -2253,7 +2260,10 @@ initialise(W) :->
     get(W, export_popup, Export),
     send(BP, update_message, message(W, update_background_popup, BP)),
     send_list(BP, append,
-              [ menu_item(edit_file, message(W, edit_file), 'Edit',
+              [ menu_item(back, message(W, back), 'Back',
+                          condition := W?history \== [],
+                          end_group := @on),
+                menu_item(edit_file, message(W, edit_file), 'Edit',
                           condition := message(W, has_file),
                           end_group := @on),
                 menu_item(modules,
@@ -2289,22 +2299,90 @@ update_background_popup(W, P:popup) :->
     ;   send(UI, label, 'Extract utilities')
     ).
 
+%   A new model starts a new history: the views of the old one cannot
+%   be shown.
+
 model(W, Model:prolog) :->
     "Set the model"::
-    send(W, slot, model, Model).
+    send(W, slot, model, Model),
+    send(W, slot, history, []),
+    send(W, slot, shown, -).
+
+%   ->show remembers the view it replaces, so ->back can return to it
+%   as the user left it: with the groups they expanded, the utilities
+%   they included or extracted and the zoom and scroll position.
 
 show(W, Show:prolog) :->
     "Show focus(PI) or sccs"::
+    get(W, slot, restoring, Restore),
+    (   Restore == none
+    ->  push_view(W),
+        send(W, slot, shown, Show),
+        (   Show == overview            % other modules are clutter here
+        ->  get(W, model, Model),
+            initial_expansion(Model, Expanded),
+            send(W, slot, show_modules, @off)
+        ;   Expanded = [],
+            send(W, slot, show_modules, @on)
+        ),
+        send(W, slot, expanded, Expanded),
+        send(W, render)
+    ;   send(W, slot, restoring, none),
+        restore_view(W, Restore)
+    ).
+
+back(W) :->
+    "Show the view before the current one again"::
+    get(W, history, [View|Rest]),
+    send(W, slot, history, Rest),
+    send(W, slot, restoring, View),
+    View = view(Show, _, _, _, _, _, _),
+    (   get(W, frame, F),
+        send(F, instance_of, call_graph_viewer)
+    ->  send(F, show, Show)             % also sets the label
+    ;   send(W, show, Show)
+    ).
+
+push_view(W) :-
+    get(W, shown, Shown),
+    (   Shown == (-)
+    ->  true
+    ;   get(W, expanded, Expanded),
+        get(W, show_modules, Modules),
+        get(W, hide_utilities, Hide),
+        get(W, included_utilities, Included),
+        get(W, extracted_utilities, Extracted),
+        get(W?xdot, transform, T),
+        transform_term(T, TT),
+        get(W, history, History),
+        send(W, slot, history,
+             [ view(Shown, Expanded, Modules, Hide, Included, Extracted, TT)
+             | History
+             ])
+    ).
+
+restore_view(W, view(Show, Expanded, Modules, Hide, Included, Extracted,
+                     TT)) :-
     send(W, slot, shown, Show),
-    (   Show == overview                % other modules are clutter here
-    ->  get(W, model, Model),
-        initial_expansion(Model, Expanded),
-        send(W, slot, show_modules, @off)
-    ;   Expanded = [],
-        send(W, slot, show_modules, @on)
-    ),
     send(W, slot, expanded, Expanded),
-    send(W, render).
+    send(W, slot, show_modules, Modules),
+    send(W, slot, hide_utilities, Hide),
+    send(W, slot, included_utilities, Included),
+    send(W, slot, extracted_utilities, Extracted),
+    send(W, render),
+    (   TT == none
+    ->  true
+    ;   TT = t(A,B,C,D,TX,TY),
+        new(T, transform),
+        send(T, set, A, B, C, D, TX, TY),
+        send(W?xdot, transform, T)
+    ).
+
+transform_term(@nil, none) :- !.
+transform_term(T, t(A,B,C,D,TX,TY)) :-
+    get(T, xx, A), get(T, xy, B),
+    get(T, yx, C), get(T, yy, D),
+    get(T, tx, TX), get(T, ty, TY).
 
 hide_utilities(W, Hide:bool) :->
     "Extract the utilities from the graph or include them all"::
@@ -2790,3 +2868,13 @@ recursion_of_file(W, Node:xdot_node) :->
     ).
 
 :- pce_end_class(call_graph_window).
+
+:- pce_global(@call_graph_window_keys, make_call_graph_window_keys).
+
+make_call_graph_window_keys(KB) :-
+    new(KB, key_binding(call_graph_window)),
+    send_list(KB,
+              [ function('\\e<cursor_left>', message(@receiver, back)),
+                function('BS', message(@receiver, back))
+              ]),
+    send(KB, apply_user_bindings).
