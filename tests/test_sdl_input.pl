@@ -586,6 +586,20 @@ test(wheel_still_zooms, T == 0.85-3) :-
     send(E, post, Fig),
     transform(Fig, T).
 
+%   The box fills half the window.  Zooming out stops when it fills a
+%   third, however far the user pinches, and zooming in stops at 8.
+
+test(zoom_out_is_limited, true(abs(XX-2/3) < 0.05)) :-
+    zoom_figure(_, Fig),
+    forall(between(1, 3, _),
+           post(Fig, pinch_update, 20, 20, pinch_data(0.1))),
+    transform(Fig, XX-_).
+test(zoom_in_is_limited, XX =:= 8) :-
+    zoom_figure(_, Fig),
+    forall(between(1, 3, _),
+           post(Fig, pinch_update, 20, 20, pinch_data(10))),
+    transform(Fig, XX-_).
+
 :- end_tests(pan_zoom).
 
 

@@ -113,8 +113,11 @@ pan_drag(_R, Ev:event) :->
 %!  zoom_by(+Event, +Scale) is det.
 %
 %   Scale the receiver of Event by Scale around the position of Event.
+%   Zooming out stops when the figure would cover less than a third of
+%   the window's width and height, as it then easily gets lost, and
+%   zooming in stops at a zoom of 8.
 
-zoom_by(Ev, S) :-
+zoom_by(Ev, S0) :-
     get(Ev, receiver, F),
     get(F, window, Win),
     get(Ev, position, Win, point(WX, WY)),
@@ -125,12 +128,45 @@ zoom_by(Ev, S) :-
     get(T, xx, A0), get(T, xy, B0),
     get(T, yx, C0), get(T, yy, D0),
     get(T, tx, TX0), get(T, ty, TY0),
+    get(F, area, area(_, _, FW, FH)),
+    get(Win, visible, area(_, _, VW, VH)),
+    Zoom0 is sqrt(abs(A0*D0 - B0*C0)),
+    limit_zoom(S0, Zoom0, FW, FH, VW, VH, S),
+    S =\= 1,
+    !,
     A  is S*A0,  B  is S*B0,
     C  is S*C0,  D  is S*D0,
     TX is S*TX0 + (1-S)*X,
     TY is S*TY0 + (1-S)*Y,
     send(T, set, A, B, C, D, TX, TY),
     send(F, transform, T).
+zoom_by(_, _).
+
+%!  limit_zoom(+S0, +Zoom, +FigW, +FigH, +ViewW, +ViewH, -S) is det.
+%
+%   S is the scale S0 asked for by the user, limited such that the
+%   figure, now FigW x FigH on the screen at Zoom, is not scaled down
+%   below min_fill of the view nor zoomed in beyond max_zoom.  A
+%   figure that is already smaller is not scaled down any further.
+
+min_fill(1/3).
+max_zoom(8).
+
+limit_zoom(S0, _Zoom, FW, FH, VW, VH, S) :-
+    S0 < 1,
+    !,
+    min_fill(Min),
+    (   VW > 0, VH > 0
+    ->  Fill is max(FW/VW, FH/VH),
+        S is min(1, max(S0, Min/max(Fill, 1.0e-6)))
+    ;   S = S0
+    ).
+limit_zoom(S0, Zoom, _, _, _, _, S) :-
+    max_zoom(Max),
+    (   Zoom > 0
+    ->  S is max(1, min(S0, Max/Zoom))
+    ;   S = S0
+    ).
 
 %!  ensure_transform(+Figure, -Transform) is det.
 %

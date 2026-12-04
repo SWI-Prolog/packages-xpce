@@ -138,7 +138,30 @@ line_colour(E, Colour) :-
     get(E?graphicals, find, message(@arg1, instance_of, bezier_curve), C),
     get(C?colour, name, Colour).
 
+%   Home fits the graph again after it was zoomed.
+
+test(home_fits, [Zoomed, Fitted] == [true, true]) :-
+    graph("digraph { a -> b [label=\"x\"] }", W, _),
+    send(W, fit),
+    get(W?xdot, transform, T0),
+    transform_list(T0, Fit),
+    send(W?xdot, transform, transform(0.0, 0.3)),
+    get(W?xdot, transform, T1),
+    transform_list(T1, Small),
+    ( Small \== Fit -> Zoomed = true ; Zoomed = false ),
+    new(Ev, event(cursor_home, W)),
+    send(W, event, Ev),
+    get(W?xdot, transform, T2),
+    transform_list(T2, Again),
+    ( Again == Fit -> Fitted = true ; Fitted = Again-Fit ),
+    free(W).
+
 :- end_tests(xdot_labels).
+
+transform_list(@nil, []) :- !.
+transform_list(T, [A,B,C,D,X,Y]) :-
+    get(T, xx, A), get(T, xy, B), get(T, yx, C), get(T, yy, D),
+    get(T, tx, X), get(T, ty, Y).
 
 has_dot :-
     absolute_file_name(path(dot), _, [access(execute), file_errors(fail)]).

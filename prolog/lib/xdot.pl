@@ -1266,10 +1266,21 @@ initialise(W, Source:[file]*, Label:[name], Size:[size]) :->
     send(F, name, xdot),
     send(F, recogniser, @pan_zoom_recogniser),
     send(W, display, F),
+    send(W, recogniser, @xdot_window_keys),
     (   send(Source, instance_of, file)
     ->  send(W, fit)
     ;   true
     ).
+
+%   Home fits the graph in the window again after the user zoomed or
+%   moved it.
+
+:- pce_global(@xdot_window_keys, make_xdot_window_keys).
+
+make_xdot_window_keys(KB) :-
+    new(KB, key_binding(xdot_window)),
+    send(KB, function, '<cursor_home>', message(@receiver, fit)),
+    send(KB, apply_user_bindings).
 
 %   A subclass that declares the class variable `renderer` as
 %   {xdot,graphicals} makes its graph from graphicals if it says
