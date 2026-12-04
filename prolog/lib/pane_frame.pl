@@ -3278,7 +3278,9 @@ resize(TP, Tab:[tab]) :->
 %       fixed layer of the window that is in my corner instead, and moves
 %       house when the layout changes which window that is.  Where in that
 %       window it sits is the grip's own business -- see `split_handle
-%       ->compute'.
+%       ->compute'.  The window it leaves and the window it moves to are
+%       resized, so a window that leaves room for it lays itself out
+%       again.
 
 place_grip(TP) :->
     "Put the grip on the window in my top right corner"::
@@ -3286,7 +3288,18 @@ place_grip(TP) :->
     get(TP, grip, Handle),
     (   get(Handle, device, W)
     ->  true
-    ;   send(W, display_fixed, Handle)
+    ;   (   get(Handle, device, Old),
+            Old \== @nil
+        ->  true
+        ;   Old = @nil
+        ),
+        send(W, display_fixed, Handle),
+        ignore(send(Handle, compute)),
+        (   Old \== @nil, object(Old)
+        ->  ignore(send(Old, resize))
+        ;   true
+        ),
+        ignore(send(W, resize))
     ).
 
 corner_window(TP, W:window) :<-

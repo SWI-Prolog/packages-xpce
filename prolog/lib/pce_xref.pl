@@ -1033,8 +1033,20 @@ initialise(D) :->
          filter_item(filter_on_filename,
                      message(D, filter_file_name, @arg1))).
 
+%   The grip of the pane may be in my top right corner (see `tool_pane
+%   ->place_grip'), so the filter, which stretches to my right edge,
+%   stops short of it.
+
 resize(D) :->
-    send(D, layout, D?visible?size).
+    get(D, visible, area(_, _, W0, H)),
+    (   get(D?fixed_graphicals, find,
+            and(message(@arg1, instance_of, split_handle),
+                @arg1?displayed == @on), Grip)
+    ->  get(Grip?area, width, GW),
+        W is W0 - GW - 4
+    ;   W = W0
+    ),
+    send(D, layout, size(W, H)).
 
 filter_file_name(D, Filter:regex*) :->
     "Only show files or predicates whose name matches Filter"::

@@ -1427,6 +1427,23 @@ test(its_three_windows_are_tiled_inside_it,
     get(F, members, Chain),
     findall(N, (member_chain(W, Chain), get(W, name, N)), Names).
 
+%       The grip of the tool is in the top right corner of its filter
+%       dialog.  The filter stretches to the right edge of the dialog,
+%       but stops short of the grip.
+
+test(the_filter_stays_clear_of_the_grip, true(Right < GripX)) :-
+    xref(F),
+    get(F, frame, Frame),
+    send(Frame, current_pane, F),
+    send(Frame, resize),
+    get(F, grip, Grip),
+    get(Grip, device, D),
+    get(D, name, filter_dialog),
+    send(Grip, compute),
+    get(Grip?area, x, GripX),
+    get(D, member, filter_on_filename, Item),
+    get(Item?area, right_side, Right).
+
 test(the_tab_is_named_after_it,
      true(Label == 'SWI-Prolog -- Cross-referencer')) :-
     xref(F),
