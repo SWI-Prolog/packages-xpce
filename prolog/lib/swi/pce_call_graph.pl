@@ -1371,7 +1371,11 @@ overview_item(Model, Children, Expanded, Rep, Ids, G, Item) :-
                 Items),
         format(atom(CId), 'cluster_~w', [Id]),
         pi_label(G, Model.home, Label),
-        Item = cluster(CId, [label=Label, color='#8090b0', style=rounded],
+        format(string(Tip), '~w and the predicates only it uses\n\c
+                             Click the label or frame to hide them',
+               [Label]),
+        Item = cluster(CId, [label=Label, tooltip=Tip,
+                             color='#8090b0', style=rounded],
                        [node(Id, Attrs)|Items])
     ;   Item = node(Id, Attrs)
     ).
@@ -2406,11 +2410,20 @@ render(W) :->
     ),
     send(W, fit).
 
+%   The cluster of an expanded group in the summary is named after the
+%   node of its predicate and shows group(PI).
+
 node(W, Node:xdot_node, N:prolog) :<-
     "Node of the model shown by Node"::
     get(Node, name, Id),
     get(W, ids, Ids),
-    memberchk(Id-N, Ids).
+    (   memberchk(Id-N, Ids)
+    ->  true
+    ;   get(W, shown, overview),
+        atom_concat(cluster_, GId, Id),
+        memberchk(GId-G, Ids)
+    ->  N = group(G)
+    ).
 
 is_pred(W, Node:xdot_node) :->
     "True if Node shows a predicate"::
@@ -2430,6 +2443,11 @@ edit_declaration(W, Node:xdot_node) :->
     memberchk(source(File:Line), Props),
     edit(file(File, line(Line))).
 
+%   In the summary, clicking a group shows its predicates in a cluster
+%   and clicking the label or frame of the cluster hides them again.
+%   The predicate of the group is then in the cluster as well, and
+%   clicking it shows the graph around it as for any other predicate.
+
 clicked(W, Node:xdot_node) :->
     "Show the graph around the predicate or the hidden relatives"::
     (   get(W, node, Node, N)
@@ -2437,14 +2455,19 @@ clicked(W, Node:xdot_node) :->
         ->  get(W, expanded, Expanded),
             send(W, slot, expanded, [Dir-P|Expanded]),
             send(W, render)
+        ;   N = group(G)
+        ->  get(W, expanded, Expanded),
+            (   selectchk(G, Expanded, Rest)
+            ->  send(W, slot, expanded, Rest),
+                send(W, render)
+            ;   true
+            )
         ;   get(W, shown, overview),
+            get(W, expanded, Expanded),
+            \+ memberchk(N, Expanded),
             group_size(W, N, Size),
             Size > 0
-        ->  get(W, expanded, Expanded),
-            (   selectchk(N, Expanded, Rest)
-            ->  send(W, slot, expanded, Rest)
-            ;   send(W, slot, expanded, [N|Expanded])
-            ),
+        ->  send(W, slot, expanded, [N|Expanded]),
             send(W, render)
         ;   N = _:_/_
         ->  send(W, show_focus, N)

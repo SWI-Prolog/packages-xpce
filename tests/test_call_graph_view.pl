@@ -513,6 +513,31 @@ test(focus_group, [condition(has_dot),
     send(W, focus_node, Node),
     get(W, shown, Shown),
     free(W).
+test(group_clicks, [ condition(has_dot),
+                     [Expanded, Collapsed, Shown] ==
+                     [ [test_call_graph_view:g1/0], [],
+                       focus(test_call_graph_view:g1/0) ] ]) :-
+    model(Model),
+    new(W, call_graph_window),
+    send(W, model, Model),
+    send(W, show, overview),
+    send(W, slot, expanded, []),
+    send(W, render),
+    get(W, ids, Ids),
+    node_id(Ids, g1/0, Id),
+    get(W?xdot, member, Id, N0),
+    send(W, clicked, N0),               % expand the group
+    get(W, expanded, Expanded),
+    atom_concat(cluster_, Id, CId),
+    get(W?xdot, member, CId, C),
+    send(W, clicked, C),                % the cluster collapses it
+    get(W, expanded, Collapsed),
+    send(W, slot, expanded, Expanded),
+    send(W, render),
+    get(W?xdot, member, Id, N1),
+    send(W, clicked, N1),               % the predicate in the cluster
+    get(W, shown, Shown),
+    free(W).
 test(edge_popup, [condition(has_dot), Labels == ["Call hub/0 \u2192 lr/1"]]) :-
     model(Model),
     new(W, call_graph_window),
