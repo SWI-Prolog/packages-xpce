@@ -473,6 +473,16 @@ set_url(G, Obj) :-
     ;   true
     ).
 
+%   <-search_text is what ->search matches: the text on the group.
+
+search_text(G, Text:string) :<-
+    "The text of the group, for ->search"::
+    get(G?graphicals, find_all, message(@arg1, instance_of, text), Ch),
+    chain_list(Ch, Texts),
+    findall(S, ( member(T, Texts), get(T?string, value, S) ), Strings),
+    atomic_list_concat(Strings, ' ', Atom),
+    atom_string(Atom, Text).
+
 :- pce_end_class(xdot_group).
 
                  /*******************************
@@ -1747,11 +1757,20 @@ variable(animation, prolog, none, "State of a running ->transition").
 variable(animation_timer, timer*, none, "Timer driving ->transition").
 variable(halo, prolog, none, "State of the fading ->highlight").
 variable(halo_timer, timer*, none, "Timer fading the ->highlight").
+variable(search, prolog, none,
+         "State of ->find: none or search(Item, View, Matches, Current)").
+variable(fade, prolog, none,
+         "State of the fading search marks: none or fade(I, Steps)").
+variable(fade_timer, timer*, none, "Timer fading the search marks").
 
 class_variable(transition_time, '0.0..', 0.3,
                "Seconds nodes move to their new place; 0: no animation").
 class_variable(highlight_time, '0.0..', 1.5,
                "Seconds the halo around a clicked node fades").
+class_variable(search_dim_opacity, '0.0..1.0', 0.45,
+               "Opacity of what does not match a search").
+class_variable(search_fade_time, '0.0..', 0.8,
+               "Seconds the search marks fade after Enter").
 
 class_variable(natural_zoom, num, 1.0,
                "Default preferred zoom for ->fit").
@@ -1766,6 +1785,9 @@ initialise(W, Source:[file]*, Label:[name], Size:[size]) :->
     send(W, slot, animation_timer, @nil),
     send(W, slot, halo, none),
     send(W, slot, halo_timer, @nil),
+    send(W, slot, search, none),
+    send(W, slot, fade, none),
+    send(W, slot, fade_timer, @nil),
     get(W, figure_class, Class),
     Figure =.. [Class, Source],
     new(F, Figure),
@@ -1786,6 +1808,8 @@ initialise(W, Source:[file]*, Label:[name], Size:[size]) :->
 make_xdot_window_keys(KB) :-
     new(KB, key_binding(xdot_window)),
     send(KB, function, '<cursor_home>', message(@receiver, fit)),
+    send(KB, function, '\\C-f', message(@receiver, find)),
+    send(KB, function, '/', message(@receiver, find)),
     send(KB, apply_user_bindings).
 
 %   A subclass that declares the class variable `renderer` as
@@ -1837,6 +1861,7 @@ resize(W) :->
     ->  send(TB, place)
     ;   true
     ),
+    send(W, place_search),
     (   get(W, slot, fitted, State),
         State \== none,
         get(W?xdot, transform, T),
@@ -1909,7 +1934,11 @@ view_tools(W, Tools:prolog) :<-
     "Tools to zoom, fit and export the graph"::
     Out is 1/1.25,
     get(W, export_popup, Export),
-    Tools = [ tool(zoom_out, 'tool/graph-zoom-out.svg',
+    Tools = [ tool(find, 'tool/graph-find.svg', message(W, toggle_find),
+                   'Find nodes (Ctrl+F or /)',
+                   [selected(message(W, is_finding))]),
+              separator,
+              tool(zoom_out, 'tool/graph-zoom-out.svg',
                    message(W, zoom, Out), 'Zoom out'),
               tool(zoom_in, 'tool/graph-zoom-in.svg',
                    message(W, zoom, 1.25), 'Zoom in'),
@@ -1938,6 +1967,308 @@ zoom(W, Factor:num) :->
     CX is X + VW/2, CY is Y + VH/2,
     zoom_figure(F, CX, CY, Factor).
 
+:- pce_group(search).
+
+%   ->find opens a search field next to the toolbar.  As the user types,
+%   the nodes whose text holds every word of the pattern are marked,
+%   the rest of the graph is dimmed and the matches are zoomed in on.
+%   Tab or cursor down centres the next match, Shift-Tab or cursor up
+%   the previous one, zooming in if the text is too small to read.
+%   Enter ends the search where it is: the field closes and the marks
+%   and the dimming fade away, as Return ends an incremental search in
+%   PceEmacs.  Escape cancels it: the view returns to what it was
+%   before the search.  The marks stay while the field is open, also
+%   when the graph changes.
+
+find(W) :->
+    "Open the search field, or select its text if it is open"::
+    send(W, finish_fade),
+    (   get(W, slot, search, search(Item, _, _, _))
+    ->  send(Item, select_all)
+    ;   new(Item, graph_search_item(W)),
+        get(W, view_state, View),
+        send(W, slot, search, search(Item, View, [], 0)),
+        send(W, display_fixed, Item),
+        send(W, place_search),
+        send(W, keyboard_focus, Item?text_item),
+        send(W, update_toolbar)
+    ).
+
+toggle_find(W) :->
+    "Open the search field or close it, keeping the view"::
+    (   send(W, is_finding)
+    ->  send(W, accept_search)
+    ;   send(W, find)
+    ).
+
+is_finding(W) :->
+    "True if the search field is open"::
+    get(W, slot, search, search(_, _, _, _)).
+
+place_search(W) :->
+    "Put the search field left of the toolbar"::
+    (   get(W, slot, search, search(Item, _, _, _))
+    ->  get(Item, width, IW),
+        (   get(W, toolbar, TB)
+        ->  get(TB, x, Right),
+            get(TB, y, Y)
+        ;   get(W, visible, area(_, _, VW, _)),
+            Right = VW, Y = 4
+        ),
+        X is max(4, Right - IW - 6),
+        send(Item, set, X, Y)
+    ;   true
+    ).
+
+search(W, Pattern:name, Zoom:[bool]) :->
+    "Mark the nodes that match Pattern and zoom in on them"::
+    get(W, slot, search, search(Item, View, _, _)),
+    get(W, xdot, F),
+    unmark_search(F),
+    (   Pattern == ''
+    ->  Matches = [],
+        (   Zoom == @off
+        ->  true
+        ;   send(W, view_state, View)
+        )
+    ;   search_matches(F, Pattern, Matches),
+        (   Matches == []
+        ->  true
+        ;   mark_search(F, Matches),
+            (   Zoom == @off
+            ->  true
+            ;   zoom_to(W, Matches)
+            )
+        )
+    ),
+    send(W, slot, search, search(Item, View, Matches, 0)),
+    length(Matches, Count),
+    send(Item, count, Pattern, Count).
+
+search_next(W, Dir:{next,previous}) :->
+    "Centre the next or previous match"::
+    get(W, slot, search, search(Item, View, Matches, I0)),
+    length(Matches, N),
+    N > 0,
+    (   Dir == next
+    ->  I is I0 mod N + 1
+    ;   I is (I0 - 2 + N) mod N + 1
+    ),
+    nth1(I, Matches, Gr),
+    send(W, slot, search, search(Item, View, Matches, I)),
+    get(W, xdot, F),
+    mark_current(F, Gr),
+    readable_zoom(W, F),
+    get(Gr?area, center, point(CX, CY)),
+    center_point(W, F, CX, CY),
+    send(Item, current, I, N).
+
+end_search(W, Restore:[bool]) :->
+    "Close the search field; Restore: go back to the view before it"::
+    (   get(W, slot, search, search(Item, View, _, _))
+    ->  send(W, slot, search, none),
+        unmark_search(W?xdot),
+        (   Restore == @on
+        ->  send(W, view_state, View)
+        ;   true
+        ),
+        send(W, keyboard_focus, @nil),
+        send(Item, destroy),
+        send(W, update_toolbar)
+    ;   true
+    ).
+
+accept_search(W) :->
+    "End the search here: close the field and fade the marks"::
+    (   get(W, slot, search, search(Item, _, _, _))
+    ->  send(W, slot, search, none),
+        send(W, keyboard_focus, @nil),
+        send(Item, destroy),
+        send(W, update_toolbar),
+        get(W, class_variable_value, search_fade_time, Time),
+        (   Time > 0
+        ->  Steps is max(2, round(Time/0.05)),
+            Interval is Time/Steps,
+            send(W, slot, fade, fade(0, Steps)),
+            (   get(W, slot, fade_timer, Timer),
+                Timer \== @nil
+            ->  send(Timer, interval, Interval)
+            ;   new(Timer, timer(Interval, message(W, fade_step))),
+                send(W, slot, fade_timer, Timer)
+            ),
+            send(Timer, start, once)
+        ;   unmark_search(W?xdot)
+        )
+    ;   true
+    ).
+
+fade_step(W) :->
+    "Fade the search marks and the dimming one step"::
+    (   get(W, slot, fade, fade(I0, Steps))
+    ->  I is I0+1,
+        (   I >= Steps
+        ->  send(W, finish_fade)
+        ;   send(W, slot, fade, fade(I, Steps)),
+            get(W, class_variable_value, search_dim_opacity, Dim),
+            F is I/Steps,
+            Opacity is Dim + (1-Dim)*F,
+            MarkOpacity is 1-F,
+            get(W, xdot, Fig),
+            send(Fig?graphicals, for_all,
+                 if(@arg1?name == search_mark,
+                    message(@arg1, opacity, MarkOpacity),
+                    if(and(message(@arg1, instance_of, xdot_group),
+                           @arg1?opacity < 1),
+                       message(@arg1, opacity, Opacity)))),
+            get(W, slot, fade_timer, Timer),
+            send(Timer, start, once)
+        )
+    ;   true
+    ).
+
+finish_fade(W) :->
+    "Remove the fading search marks at once"::
+    (   get(W, slot, fade, fade(_, _))
+    ->  send(W, slot, fade, none),
+        (   get(W, slot, fade_timer, Timer),
+            Timer \== @nil
+        ->  send(Timer, stop)
+        ;   true
+        ),
+        unmark_search(W?xdot)
+    ;   true
+    ).
+
+%   search_matches(+Figure, +Pattern, -Matches)
+%
+%   Matches are the nodes and clusters of Figure whose <-search_text
+%   holds every word of Pattern, ignoring case, in the order of the
+%   graph from left to right and top to bottom.
+
+search_matches(F, Pattern, Matches) :-
+    downcase_atom(Pattern, Low),
+    split_string(Low, " \t", " \t", Words0),
+    exclude(==(""), Words0, Words),
+    get(F, graphicals, Chain),
+    chain_list(Chain, Grs),
+    findall((Y-X)-Gr,
+            ( member(Gr, Grs),
+              send(Gr, instance_of, xdot_node),
+              get(Gr, displayed, @on),
+              get(Gr, search_text, Text),
+              string_lower(Text, LowText),
+              forall(member(Word, Words),
+                     sub_string(LowText, _, _, _, Word)),
+              get(Gr?area, center, point(X, Y))
+            ), Keyed),
+    keysort(Keyed, Sorted),
+    pairs_values(Sorted, Matches).
+
+%   The marks are rounded boxes behind the matches, named search_mark.
+%   Everything else in the graph is drawn faint.
+
+mark_search(F, Matches) :-
+    get(F, window, W),
+    get(W, class_variable_value, search_dim_opacity, Dim),
+    get(F, graphicals, Chain),
+    chain_list(Chain, Grs),
+    forall(( member(Gr, Grs),
+             send(Gr, instance_of, xdot_group),
+             \+ memberchk(Gr, Matches),
+             \+ ( send(Gr, instance_of, graphviz_cluster),
+                  member(M, Matches),
+                  get(M, cluster, Gr)
+                )
+           ),
+           send(Gr, opacity, Dim)),
+    forall(member(Gr, Matches),
+           (   get(Gr, area, area(X, Y, GW, GH)),
+               Pad = 5,
+               new(B, box(GW+2*Pad, GH+2*Pad)),
+               send(B, radius, 8),
+               send(B, name, search_mark),
+               mark_style(B, other),
+               send(F, display, B, point(X-Pad, Y-Pad)),
+               send(B, hide, Gr),
+               send(B, attribute, mark_for, Gr)
+           )).
+
+mark_style(B, current) :-
+    send(B, pen, 3),
+    send(B, colour, colour(@default, 230, 90, 0)),
+    send(B, fill, colour(@default, 255, 140, 0, 110)).
+mark_style(B, other) :-
+    send(B, pen, 2),
+    send(B, colour, colour(@default, 255, 140, 0)),
+    send(B, fill, colour(@default, 255, 140, 0, 50)).
+
+mark_current(F, Current) :-
+    get(F?graphicals, find_all, @arg1?name == search_mark, Ch),
+    chain_list(Ch, Marks),
+    forall(member(B, Marks),
+           (   get(B, attribute, mark_for, Current)
+           ->  mark_style(B, current)
+           ;   mark_style(B, other)
+           )).
+
+unmark_search(F) :-
+    get(F?graphicals, find_all, @arg1?name == search_mark, Ch),
+    send(Ch, for_all, message(@arg1, destroy)),
+    send(F?graphicals, for_all,
+         if(message(@arg1, instance_of, xdot_group),
+            message(@arg1, opacity, 1.0))).
+
+%   zoom_to(+Window, +Graphicals)
+%
+%   Zoom such that Graphicals fill the window, but not beyond the
+%   <-natural_zoom, and centre them.
+
+zoom_to(W, Grs) :-
+    new(U, area(0, 0, 0, 0)),
+    forall(member(Gr, Grs), send(U, union, Gr?area)),
+    object(U, area(_, _, BW, BH)),
+    get(U, center, point(CX, CY)),
+    free(U),
+    get(W, visible, area(_, _, VW, VH)),
+    get(W, natural_zoom, Natural),
+    Margin = 40,
+    S is min(Natural, min((VW-2*Margin)/max(1,BW), (VH-2*Margin)/max(1,BH))),
+    get(W, xdot, F),
+    send(F, transform, @nil),
+    send(F, transform, transform(0.0, S)),
+    send(W, slot, fitted, none),
+    center_point(W, F, CX, CY).
+
+%   readable_zoom(+Window, +Figure)
+%
+%   Zoom in to 1, or the <-natural_zoom if that is less, if the zoom is
+%   less than 0.8.
+
+readable_zoom(W, F) :-
+    get(F, transform, T),
+    (   T == @nil
+    ->  Zoom = 1
+    ;   get(T, xx, XX), get(T, xy, XY),
+        Zoom is sqrt(XX*XX+XY*XY)
+    ),
+    (   Zoom >= 0.8
+    ->  true
+    ;   get(W, natural_zoom, Natural),
+        S is min(1, Natural),
+        send(F, transform, @nil),
+        (   S =\= 1
+        ->  send(F, transform, transform(0.0, S))
+        ;   true
+        ),
+        send(W, slot, fitted, none)
+    ).
+
+center_point(W, F, CX, CY) :-
+    figure_to_view(F, CX, CY, VX, VY),
+    get(W, visible, area(X, Y, VW, VH)),
+    DX is round(X + VW/2 - VX),
+    DY is round(Y + VH/2 - VY),
+    send(F, relative_move, point(DX, DY)).
 
 :- pce_group(export).
 
@@ -2045,6 +2376,11 @@ transition(W, View:[prolog]) :->
         ->  send(W, view_state, View)
         ;   send(W, fit)
         )
+    ),
+    (   get(W, slot, search, search(Item, _, _, _))
+    ->  get(Item, pattern, Pattern),
+        send(W, search, Pattern, @off)
+    ;   true
     ),
     send(W, update_toolbar).
 
@@ -2322,7 +2658,7 @@ remove_highlight(W) :->
 
 unlink(W) :->
     "Stop a running transition"::
-    forall(member(Slot, [animation_timer, halo_timer]),
+    forall(member(Slot, [animation_timer, halo_timer, fade_timer]),
            (   get(W, slot, Slot, Timer),
                Timer \== @nil
            ->  send(Timer, stop),
@@ -2333,6 +2669,121 @@ unlink(W) :->
     send_super(W, unlink).
 
 :- pce_end_class(xdot_window).
+
+
+%   The search field of an xdot_window: a text item that searches as the
+%   user types, with the number of matches beside it.
+
+:- pce_begin_class(graph_search_item, device,
+                   "Search field of an xdot_window").
+
+variable(graph, xdot_window, get, "Window I search").
+
+initialise(D, W:xdot_window) :->
+    "Create the field for W"::
+    send_super(D, initialise),
+    send(D, slot, graph, W),
+    send(D, display, new(B, box), point(0, 0)),
+    send(B, name, plate),
+    send(B, radius, 7),
+    get(@pce, convert, ui_window_background, colour, BG),
+    get(@pce, convert, ui_separator, colour, Line),
+    send(B, fill, colour(@default, BG?red, BG?green, BG?blue, 235)),
+    send(B, colour, Line),
+    new(TI, graph_search_text_item),
+    send(TI, show_label, @off),
+    send(TI, length, 18),
+    send(TI, placeholder, "Find nodes"),
+    send(D, display, TI, point(4, 2)),
+    send(D, display, new(C, text('')), point(0, 0)),
+    send(C, name, count),
+    send(C, colour, ui_placeholder),
+    send(D, arrange).
+
+text_item(D, TI:text_item) :<-
+    "The text item"::
+    get(D, member, graph_search_text_item, TI).
+
+pattern(D, Pattern:name) :<-
+    "What the user typed"::
+    get(D?text_item?displayed_value, value, Pattern).
+
+select_all(D) :->
+    "Select the text, so typing replaces it"::
+    get(D, text_item, TI),
+    send(D?graph, keyboard_focus, TI),
+    send(TI?value_text, selection, 0, TI?value_text?string?size).
+
+arrange(D) :->
+    "Put the count after the field and the plate behind them"::
+    get(D, text_item, TI),
+    get(D, member, count, C),
+    get(TI, area, area(X, Y, W, H)),
+    get(C, height, CH),
+    send(C, set, X+W+4, Y+(H-CH)/2),
+    get(C, width, CW),
+    (   CW > 0 -> Right is X+W+4+CW+6 ; Right is X+W+4 ),
+    get(D, member, plate, B),
+    send(B, set, 0, 0, Right, H+4).
+
+count(D, Pattern:name, Count:int) :->
+    "Show how many nodes match"::
+    get(D, member, count, C),
+    get(D, text_item, TI),
+    (   Pattern == ''
+    ->  send(C, string, ''),
+        send(TI?value_text, colour, @default)
+    ;   Count == 0
+    ->  send(C, string, 'none'),
+        send(TI?value_text, colour, red)
+    ;   send(C, string, string('%d', Count)),
+        send(TI?value_text, colour, @default)
+    ),
+    send(D, arrange),
+    send(D?graph, place_search).
+
+current(D, I:int, N:int) :->
+    "Show which match is centred"::
+    get(D, member, count, C),
+    send(C, string, string('%d/%d', I, N)),
+    send(D, arrange),
+    send(D?graph, place_search).
+
+:- pce_end_class(graph_search_item).
+
+
+:- pce_begin_class(graph_search_text_item, text_item,
+                   "Text item that searches on every key").
+
+typed(TI, Id:'event|event_id') :->
+    "Search as the user types; Tab steps, Enter accepts, Escape cancels"::
+    get(TI?device, graph, W),
+    (   send(Id, instance_of, event)
+    ->  get(Id, id, Key),
+        (   send(Id, has_modifier, s)
+        ->  Shift = true
+        ;   Shift = false
+        )
+    ;   Key = Id,
+        Shift = false
+    ),
+    (   memberchk(Key, [27, 'ESC'])
+    ->  send(W, end_search, @on)
+    ;   memberchk(Key, [13, 10, 'RET'])
+    ->  send(W, accept_search)
+    ;   memberchk(Key, [9, 'TAB']),
+        Shift == true
+    ->  ignore(send(W, search_next, previous))
+    ;   memberchk(Key, [9, 'TAB', cursor_down])
+    ->  ignore(send(W, search_next, next))
+    ;   Key == cursor_up
+    ->  ignore(send(W, search_next, previous))
+    ;   send_super(TI, typed, Id),
+        get(TI?displayed_value, value, Pattern),
+        send(W, search, Pattern)
+    ).
+
+:- pce_end_class(graph_search_text_item).
 
 
                  /*******************************

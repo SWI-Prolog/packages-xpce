@@ -3037,13 +3037,73 @@ initialise(F) :->
     tip_graphical(tip("Using the call graph",
                       "Hover over a node or edge above to see what \c
                        it shows.", Pairs, ""), Help),
+    search_pairs(SearchPairs),
+    tip_graphical(tip("Finding predicates", "", SearchPairs, ""), Search),
+    toolbar_help(W, Toolbar),
     send(H, display, Help, point(10, 10)),
-    get(Help, size, size(HW, HH)),
-    send(H, size, size(HW+20, HH+20)).
+    get(Help, right_side, HR),
+    get(Help, bottom_side, HB),
+    SY is HB+16,
+    send(H, display, Search, point(10, SY)),
+    get(Search, bottom_side, SB),
+    TX is HR+30,
+    send(H, display, Toolbar, point(TX, 10)),
+    get(Toolbar, right_side, TR),
+    get(Toolbar, bottom_side, TB),
+    PW is TR+10,
+    PH is max(SB, TB)+10,
+    send(H, size, size(PW, PH)).
+
+%   toolbar_help(+Window, -Graphical)
+%
+%   A table of the icons on the toolbar of Window with what they do,
+%   made from the toolbar itself.
+
+toolbar_help(W, D) :-
+    new(D, device),
+    send(D, display, new(T, text("Toolbar (top right)", left, bold)),
+         point(0, 0)),
+    get(T, bottom_side, Y0),
+    LY is Y0+5,
+    send(D, display, new(Line, line(0, 0, 260, 0)), point(0, LY)),
+    send(Line, colour, ui_separator),
+    get(W?toolbar, tools, Chain),
+    chain_list(Chain, Tools),
+    Y1 is LY+6,
+    foldl(tool_help_row(D), Tools, Y1, _).
+
+tool_help_row(D, Tool, Y0, Y) :-
+    get(Tool, member, bitmap, BM),
+    get(BM, image, Image),
+    send(D, display, new(B, bitmap(Image)), point(0, Y0)),
+    get(Tool, help, Help),
+    new(Text, text(Help, left, normal)),
+    get(B, height, BH),
+    get(Text, height, TH),
+    TY is Y0 + (BH-TH)/2,
+    TX is BH+10,
+    send(D, display, Text, point(TX, TY)),
+    Y is Y0 + max(BH, TH) + 4.
 
 :- pce_end_class(call_graph_legend).
 
-help_pairs([ "Click a predicate"   - "Show the graph around it",
+search_pairs([ "Ctrl+F or /"       - "Open the search field (or the \c
+                                     magnifier on the toolbar)",
+               "Type"              - "Every word typed must occur in the \c
+                                     name.  The matches get an\n\c
+                                     orange halo, the rest is dimmed and \c
+                                     the view zooms in on them",
+               "Tab, \u2193"        - "Next match",
+               "Shift+Tab, \u2191"  - "Previous match",
+               "Enter"             - "Stop searching and keep the view; \c
+                                     the marks fade away",
+               "Escape"            - "Stop searching and go back to the \c
+                                     view from before"
+             ]).
+
+help_pairs([ "Click a predicate"   - "Show the graph around it; what you \c
+                                      clicked keeps its place\n\c
+                                      and an orange halo shows it",
              "Click a group (+N)"  - "Show the predicates only it uses",
              "Click a group frame" - "Hide the predicates of the group",
              "Click \u2026 more"   - "Show all callers or callees",
@@ -3052,9 +3112,6 @@ help_pairs([ "Click a predicate"   - "Show the graph around it",
              "Home"                - "Fit the graph in the window",
              "Backspace, Alt-\u2190" - "Back to the previous view",
              "Alt-\u2192"          - "Forward again after going back",
-             "Toolbar (top right)" - "Back, forward, the views, modules, \c
-                                      utilities, zoom, export and this \c
-                                      help",
              "Right-click"         - "Menu of a node, call count or the \c
                                       background",
              "Utilities"           - "Leaves called from many places; \c

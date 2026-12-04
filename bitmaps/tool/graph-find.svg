@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Find nodes in a graph (24x24, symbolic): a magnifier over a node -->
+  <circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+  <path d="M15 15 L20.8 20.8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+  <rect x="7.2" y="8" width="5.6" height="4" rx="1" fill="currentColor"/>
+</svg>

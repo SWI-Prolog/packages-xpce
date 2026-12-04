@@ -817,7 +817,7 @@ test(summary_memory,
 
 %   The call graph has the toolbar of all graph viewers.
 
-test(graph_toolbar, Names == [zoom_out, zoom_in, fit, export]) :-
+test(graph_toolbar, Names == [find, zoom_out, zoom_in, fit, export]) :-
     profiler(F),
     get(F, window, prof_graph, G),
     get(G?toolbar?tools, map, @arg1?name, Chain),

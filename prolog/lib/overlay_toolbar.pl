@@ -183,9 +183,12 @@ variable(popup,     popup*, get, "Menu that a click opens instead").
 variable(active_when,   code*, both, "Condition: I can be clicked").
 variable(selected_when, code*, both, "Condition: I am drawn as pressed").
 variable(is_active, bool,  get,  "Result of the last ->update").
+variable(help,      name*, get,  "What I do, as shown on hover").
 
-class_variable(inactive_opacity, '0.0..1.0', 0.15,
+class_variable(inactive_opacity, '0.0..1.0', 0.3,
                "Opacity while I cannot be clicked").
+class_variable(dim_opacity, '0.0..1.0', 0.75,
+               "Opacity while the pointer is elsewhere").
 class_variable(icon_size, size, size(18,18), "Size of the icon").
 
 initialise(T, Name:name, Image:name, Message:'code|popup*',
@@ -213,8 +216,9 @@ initialise(T, Name:name, Image:name, Message:'code|popup*',
     default(Selected, @nil, S), send(T, selected_when, S),
     send(T, slot, is_active, @on),
     (   Help == @default
-    ->  true
-    ;   send(T, help_message, tag, Help)
+    ->  send(T, slot, help, @nil)
+    ;   send(T, slot, help, Help),
+        send(T, help_message, tag, Help)
     ),
     (   get(T, popup, Popup),
         Popup \== @nil

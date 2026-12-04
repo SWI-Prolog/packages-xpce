@@ -53,6 +53,7 @@ test_xdot :-
     run_tests([ xdot_labels,
                 xdot_transition,
                 xdot_toolbar,
+                xdot_search,
                 xdot_separate
               ]).
 
@@ -348,6 +349,137 @@ test(clear_of_grip, [ true(TX+TW =< GX), true(TX+TW > VW-60) ]) :-
     free(W).
 
 :- end_tests(xdot_toolbar).
+
+%   Typing in the search field marks the nodes whose label holds every
+%   word typed, dims the rest and zooms in on them.  Tab steps through
+%   the matches.  Enter closes the field and keeps the view while the
+%   marks fade away; Escape closes it and restores the view.
+
+:- begin_tests(xdot_search, [condition(has_dot)]).
+
+test(marks, [ [Matches, Count, Marks] == [[alpha, alphabet], "2", 2],
+              true(Dimmed < 1) ]) :-
+    search_window(W),
+    type(W, "alpha"),
+    matches(W, Matches),
+    count(W, Count),
+    node(W, beta, B),
+    get(B, opacity, Dimmed),
+    marks(W, Marks),
+    free(W).
+test(words, Matches == [alphabet]) :-
+    search_window(W),
+    type(W, "BET al"),
+    matches(W, Matches),
+    free(W).
+test(none, [ [Count, Colour] == ["none", red] ]) :-
+    search_window(W),
+    type(W, "zz"),
+    count(W, Count),
+    search_item(W, I),
+    get(I?text_item?value_text?colour, name, Colour),
+    free(W).
+test(step, [ [Count, Current] == ["2/2", alphabet] ]) :-
+    search_window(W),
+    type(W, "alpha"),
+    key(W, 9),
+    key(W, cursor_down),
+    key(W, cursor_up),
+    key(W, 9),
+    count(W, Count),
+    get(W?xdot?graphicals, find,
+        and(@arg1?name == search_mark, @arg1?pen == 3), Mark),
+    get(Mark, attribute, mark_for, Gr),
+    get(Gr, layout_key, Current),
+    free(W).
+test(escape, [ [Same, Marks, Open] == [true, 0, false],
+               true(Opacity =:= 1) ]) :-
+    search_window(W),
+    get(W, view_state, Before),
+    type(W, "alpha"),
+    key(W, 27),
+    get(W, view_state, After),
+    ( After == Before -> Same = true ; Same = false ),
+    marks(W, Marks),
+    ( send(W, is_finding) -> Open = true ; Open = false ),
+    node(W, beta, B),
+    get(B, opacity, Opacity),
+    free(W).
+test(enter, [ [Same, Open, Fading, Marks, Gone] ==
+              [true, false, true, 2, 0],
+              true(Opacity =:= 1) ]) :-
+    search_window(W),
+    type(W, "alpha"),
+    get(W, view_state, Zoomed),
+    key(W, 13),
+    get(W, view_state, After),
+    ( After == Zoomed -> Same = true ; Same = false ),
+    ( send(W, is_finding) -> Open = true ; Open = false ),
+    send(W, fade_step),
+    get(W?xdot?graphicals, find, @arg1?name == search_mark, Mark),
+    get(Mark, opacity, MO),
+    ( MO > 0, MO < 1 -> Fading = true ; Fading = MO ),
+    marks(W, Marks),
+    send(W, finish_fade),
+    marks(W, Gone),
+    node(W, beta, B),
+    get(B, opacity, Opacity),
+    free(W).
+test(new_graph, Matches == [alphabet]) :-  % the marks follow the graph
+    search_window(W),
+    type(W, "alphabet"),
+    show(W, [alphabet-gamma]),
+    send(W, transition),
+    send(W, finish_transition),
+    matches(W, Matches),
+    free(W).
+test(keys, true) :-                    % "/" and Ctrl+F open the field
+    search_window0(W),
+    send(W, event, event(0'/, W)),
+    send(W, is_finding),
+    get(@xdot_window_keys, function, '\\C-f', _),
+    free(W).
+
+:- end_tests(xdot_search).
+
+search_window(W) :-
+    search_window0(W),
+    send(W, find).
+
+search_window0(W) :-
+    new(W, test_graphical_window),
+    send(W, size, size(400, 300)),
+    show(W, [alpha-beta, beta-alphabet, alpha-gamma]),
+    send(W, fit).
+
+search_item(W, I) :-
+    get(W, slot, search, search(I, _, _, _)).
+
+type(W, String) :-
+    search_item(W, I),
+    get(I, text_item, TI),
+    string_codes(String, Codes),
+    forall(member(C, Codes), send(TI, typed, C)).
+
+key(W, Key) :-
+    search_item(W, I),
+    get(I, text_item, TI),
+    send(TI, typed, Key).
+
+matches(W, Keys) :-
+    get(W, slot, search, search(_, _, Matches, _)),
+    findall(K, ( member(M, Matches), get(M, layout_key, K) ), Keys0),
+    msort(Keys0, Keys).
+
+count(W, Count) :-
+    search_item(W, I),
+    get(I, member, count, C),
+    get(C?string, value, A),
+    atom_string(A, Count).
+
+marks(W, N) :-
+    get(W?xdot?graphicals, find_all, @arg1?name == search_mark, Ch),
+    get(Ch, size, N).
 
 :- begin_tests(xdot_separate, [condition(has_dot)]).
 

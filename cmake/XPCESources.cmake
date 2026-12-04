@@ -344,7 +344,7 @@ set(XPCE_DATA_bitmaps_tool
     graph-back.svg graph-forward.svg graph-fit.svg graph-zoom-in.svg
     graph-zoom-out.svg graph-summary.svg graph-full.svg graph-recursion.svg
     graph-modules.svg graph-utilities.svg graph-export.svg graph-legend.svg
-    graph-collapse.svg graph-filter.svg)
+    graph-find.svg graph-collapse.svg graph-filter.svg)
 
 set(XPCE_DATA_bitmaps_logo
     New_Unicode_logo.svg)
