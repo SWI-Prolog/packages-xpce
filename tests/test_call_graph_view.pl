@@ -90,6 +90,9 @@ set_level(X) :- set_setting(test_level, X).
 :- predicate_options(opt/2, 2, [verbose(boolean)]).
 opt(_, _).
 
+% attr_unify_hook/2 is a hook, although it is not multifile.
+attr_unify_hook(_, _).
+
 % Declarations of library(qpforeign) are hidden.
 foreign_resource(test_resource, [c_twice]).
 foreign(c_twice, c, twice(+integer, [-integer])).
@@ -324,6 +327,9 @@ test(node_tooltip, Rows == [recursion(1)]) :-
     memberchk(tooltip=tip(_, Rows), Attrs).
 test(status_tooltip, Status == "Not called from the file") :-
     node_tip(structure, hub/0, tip(_, _, Pairs, _)),
+    memberchk("Status"-Status, Pairs).
+test(xref_hook, Status == "Hook: called from outside the file") :-
+    node_tip(structure, attr_unify_hook/2, tip(_, _, Pairs, _)),
     memberchk("Status"-Status, Pairs).
 test(group_tooltip, [Group, Hint] == ["1 predicate is only used through this one:\ng2/0", true]) :-
     node_tip(overview, g1/0, tip(_, _, Pairs, Note)),

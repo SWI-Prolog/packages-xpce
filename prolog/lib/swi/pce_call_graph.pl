@@ -73,7 +73,9 @@
 :- autoload(library(aggregate), [aggregate_all/3]).
 :- autoload(library(prolog_colour), [syntax_colour/2]).
 :- autoload(library(prolog_xref),
-            [xref_source/2, xref_current_source/1, xref_comment/4]).
+            [ xref_source/2, xref_current_source/1, xref_comment/4,
+              xref_hook/1
+            ]).
 
 :- meta_predicate
     call_graph_view(:),
@@ -1631,8 +1633,11 @@ markup_escape(Text, Markup) :-
 
 %   hook(+Model, +PI) is semidet.
 %
-%   True if PI is a hook: it is multifile or a predicate of another
-%   module, defined in the file to be called from elsewhere.
+%   True if PI is a hook: it is multifile, public, a predicate of
+%   another module, defined in the file to be called from elsewhere,
+%   or a hook known to xref_hook/1, such as attr_unify_hook/2 or
+%   goal_expansion/2.  Code declares its own hooks using the multifile
+%   prolog:hook/1.
 
 hook(Model, M:Name/Arity) :-
     (   M \== Model.home
@@ -1640,6 +1645,8 @@ hook(Model, M:Name/Arity) :-
     ;   functor(H, Name, Arity),
         (   predicate_property(M:H, multifile)
         ;   predicate_property(M:H, public)
+        ;   xref_hook(H)
+        ;   xref_hook(M:H)
         )
     ),
     !.
