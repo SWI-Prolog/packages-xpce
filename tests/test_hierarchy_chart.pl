@@ -349,12 +349,19 @@ test(new_root_forgets_popup_node, [Node == @nil]) :-
     send(W, root, R2),
     get(W, popup_node, Node),
     send(W, destroy).
-test(layout_frees_segments, [Live1 == Live0]) :-
+%   Only look at the segments of this chart: objects of earlier tests
+%   may be freed at any send when atom GC drops their Prolog handles.
+
+test(layout_frees_segments, [Alive == []]) :-
     tree(R),
     new(C, rings_chart(R)),
-    live_segments(Live0),
+    get(C?graphicals, find_all,
+        message(@arg1, instance_of, hierarchy_segment), Ch),
+    chain_list(Ch, Old),
+    free(Ch),
+    assertion(Old \== []),
     send(C, layout),
-    live_segments(Live1),
+    include(object, Old, Alive),
     free(C).
 
 alive(Obj, Alive) :-
@@ -362,10 +369,5 @@ alive(Obj, Alive) :-
     ->  Alive = true
     ;   Alive = false
     ).
-
-live_segments(N) :-
-    get(class(hierarchy_segment), no_created, Created),
-    get(class(hierarchy_segment), no_freed, Freed),
-    N is Created-Freed.
 
 :- end_tests(hierarchy_chart).
