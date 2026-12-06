@@ -43,6 +43,9 @@ typedef struct
   Uint64	 flash_end_ms;	/* SDL_GetTicks() deadline; 0 = not flashing */
   SDL_FRect	 flash_rect;	/* overlay area (renderer coords); zero = full frame */
   Uint64	 live_ts;	/* timestamp of last live-resize event handled */
+  Uint64	 resized_ns;	/* SDL_GetTicksNS() of the last size applied */
+  Uint64	 resize_cost_ns; /* time it took to lay out and paint */
+  bool		 resize_timer;	/* a deferred size will be applied */
   bool		 text_input;	/* xpce asked for text input on this frame */
   struct frame_texture *textures; /* sdl_texture objects drawn here */
   int		 ntextures;
@@ -60,6 +63,7 @@ bool ws_draw_frame(FrameObj fr);
 bool ws_rounded_popups(Any fr);
 Uint32 SDLCALL flash_end_callback(void *userdata, SDL_TimerID id, Uint32 interval);
 bool sdl_frame_event(SDL_Event *ev);
+void sdl_deferred_resize(FrameObj fr);
 void sdl_start_live_resize_watch(void);
 bool sdl_live_resize_handled(const SDL_Event *ev);
 void ws_redraw_changed_frames(void);

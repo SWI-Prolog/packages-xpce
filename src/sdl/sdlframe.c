@@ -1101,6 +1101,8 @@ ws_draw_frame(FrameObj fr)
 
   render_frame(fr);
   SDL_RenderPresent(wfr->ws_renderer);
+  if ( wfr->resized_ns && !wfr->resize_cost_ns )	/* see defer_resize() */
+    wfr->resize_cost_ns = SDL_GetTicksNS() - wfr->resized_ns + 1;
   DEBUG(NAME_sdl,
 	Cprintf("END ws_draw_frame(%s)\n", pp(fr)));
 
@@ -1299,6 +1301,124 @@ sdl_live_resize_handled(const SDL_Event *ev)
 }
 
 
+		 /*******************************
+		 *	  RESIZE THROTTLE	*
+		 *******************************/
+
+/* While the user drags the edge of a window, the window system sends
+ * us its new sizes.  X11 sends them without waiting for us, and we
+ * see the most recent one after a slow repaint.  A Wayland compositor
+ * waits for a frame of the size it gave us before it gives us the next
+ * one (SDL acknowledges only the most recent size, at the next frame
+ * callback).  If laying out and painting the window takes longer than
+ * a frame of the display, every step of the drag thus waits for it,
+ * and the window falls behind the pointer.
+ *
+ * Therefore, if a size arrives sooner after the previous one we applied
+ * than twice the time it took to lay out and paint for that one, we
+ * leave the frame as it is: SDL sends an exposure along with the size,
+ * for which we present the windows as they are (see ws_draw_frame()),
+ * which gives the compositor its frame at once.  A timer applies the
+ * size the window has by then.  A window that is cheap to repaint is
+ * never deferred; an expensive one follows the pointer at about half
+ * of our time.
+ *
+ * Not from live_resize_watch(): on Windows and MacOS the timer event
+ * would only be handled after the user releases the window edge.
+ */
+
+static void
+window_size(FrameObj fr, int *w, int *h)
+{ WsFrame wfr = fr->ws_ref;
+
+#if O_HDPX
+  SDL_GetWindowSizeInPixels(wfr->ws_window, w, h);
+#else
+  SDL_GetWindowSize(wfr->ws_window, w, h);
+#endif
+}
+
+static bool
+apply_window_size(FrameObj fr)
+{ WsFrame wfr = fr->ws_ref;
+  int new_w, new_h;
+
+  if ( !wfr || !wfr->ws_window )
+    return true;
+  window_size(fr, &new_w, &new_h);
+
+  if ( new_w != valInt(fr->area->w) ||
+       new_h != valInt(fr->area->h) )
+  { wfr->resized_ns = SDL_GetTicksNS();
+    wfr->resize_cost_ns = 0;		/* set by ws_draw_frame() */
+    assign(fr->area, w, toInt(new_w));
+    assign(fr->area, h, toInt(new_h));
+
+    send(fr, NAME_resize, EAV);
+  }
+
+  return true;
+}
+
+static Uint32 SDLCALL
+resize_timer_callback(void *userdata, SDL_TimerID id, Uint32 interval)
+{ SDL_Event ev;				/* runs in SDL's timer thread */
+
+  SDL_zero(ev);
+  ev.type       = MY_EVENT_RESIZE;
+  ev.user.data1 = userdata;		/* referenced by defer_resize() */
+  SDL_PushEvent(&ev);
+  return 0;				/* one-shot */
+}
+
+static bool
+defer_resize(FrameObj fr)
+{ WsFrame wfr = fr->ws_ref;
+
+  if ( !wfr || !wfr->resized_ns )
+    return false;
+  if ( wfr->resize_timer )
+    return true;			/* the timer will apply it */
+
+  Uint64 now  = SDL_GetTicksNS();
+  Uint64 cost = wfr->resize_cost_ns;
+  Uint64 next = wfr->resized_ns + 2*cost;
+
+  if ( cost == 0 || now >= next )	/* not painted yet: nothing to go by */
+    return false;
+
+  Uint32 ms = (Uint32)((next-now+999999)/1000000);
+  addCodeReference(fr);			/* released by sdl_deferred_resize() */
+  if ( !SDL_AddTimer(ms, resize_timer_callback, fr) )
+  { delCodeReference(fr);
+    return false;
+  }
+  wfr->resize_timer = true;
+  DEBUG(NAME_sdl, Cprintf("%s: deferred resize by %ums\n", pp(fr), ms));
+
+  return true;
+}
+
+/**
+ * Handle MY_EVENT_RESIZE: apply the size of the window, which is the
+ * last one the window system gave us.
+ */
+
+void
+sdl_deferred_resize(FrameObj fr)
+{ if ( !onFlag(fr, F_FREED|F_FREEING) && instanceOfObject(fr, ClassFrame) )
+  { WsFrame wfr = fr->ws_ref;
+
+    if ( wfr )
+    { wfr->resize_timer = false;
+      pceMTLock();
+      apply_window_size(fr);
+      pceMTUnlock();
+    }
+  }
+  delCodeReference(fr);
+}
+
 /**
  * @see https://wiki.libsdl.org/SDL3/SDL_WindowEvent
  */
@@ -1352,26 +1472,9 @@ sdl_frame_event(SDL_Event *ev)
 	set_frame_position(fr, ev->window.data1, ev->window.data2);
 	return true;
       case SDL_EVENT_WINDOW_RESIZED:
-      { int new_w, new_h;
-
-#if O_HDPX
-	WsFrame f = sdl_frame(fr, false);
-	SDL_GetWindowSizeInPixels(f->ws_window, &new_w, &new_h);
-#else
-	new_w = ev->window.data1;
-	new_h = ev->window.data2;
-#endif
-
-	if ( new_w != valInt(fr->area->w) ||
-	     new_h != valInt(fr->area->h) )
-	{ assign(fr->area, w, toInt(new_w));
-	  assign(fr->area, h, toInt(new_h));
-
-	  send(fr, NAME_resize, EAV);
-	}
-
-	return true;
-      }
+	if ( !in_live_resize && defer_resize(fr) )
+	  return true;
+	return apply_window_size(fr);
       case SDL_EVENT_WINDOW_FOCUS_GAINED:
       { PceWindow sw = ws_grabbing_window();
 	status rc;

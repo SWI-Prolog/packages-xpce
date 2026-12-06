@@ -1073,6 +1073,10 @@ CtoEvent(SDL_Event *event)
     fail;
   if ( ws_menubar_event(event) ) /* Native (MacOS) menu selection */
     fail;
+  if ( event->type == MY_EVENT_RESIZE )
+  { sdl_deferred_resize(event->user.data1);
+    fail;
+  }
   if ( event->type == MY_EVENT_FLASH_END )
   { FrameObj fr = event->user.data1;
     if ( !onFlag(fr, F_FREED|F_FREEING) && instanceOfObject(fr, ClassFrame) )

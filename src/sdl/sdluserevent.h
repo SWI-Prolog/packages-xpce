@@ -52,6 +52,7 @@ typedef enum
   MY_EVENT_KEYDOWN_TIMEOUT,	/* Keydown wait period ended */
   MY_EVENT_ALERT,		/* Cause event dispatching return */
   MY_EVENT_FLASH_END,		/* Visual flash period expired; data1 = FrameObj */
+  MY_EVENT_RESIZE,		/* Apply a deferred size; data1 = FrameObj */
   MY_EVENT_MENU,		/* Native menu selected; data1 = MenuItem or NULL
 				   for Quit.  See sdlmenubar.c */
   MY_EVENT_MEDIA,		/* Audio/camera tick, see sdlaudio.c */
