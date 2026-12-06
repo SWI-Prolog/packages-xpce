@@ -54,7 +54,6 @@ typedef struct
 typedef struct
 { PangoFont *font;
   PangoFontDescription *desc;
-  PangoLayout *layout;		/* Should be per display/surface type */
   double ul_thickness;		/* Underline thickness */
   double ul_position;		/* Underline position */
   double st_thickness;		/* Strikethrough thickness */
@@ -67,6 +66,7 @@ typedef struct
 
 status ws_create_font(FontObj f);
 PangoLayout *ws_new_layout(FontObj f);
+PangoLayout *ws_text_layout(FontObj f, const char *u, size_t len);
 void   ws_reset_font_scale(void);
 void   ws_destroy_font(FontObj f);
 bool   s_cwidth(uint32_t c, FontObj font, float *wp);
@@ -90,12 +90,6 @@ static inline WsFont
 ws_clone_ws_font(WsFont wsf)
 { wsf->references++;
   return wsf;
-}
-
-static inline PangoLayout *
-cairo_font(FontObj f)
-{ WsFont wsf = ws_get_font(f);
-  return wsf ? wsf->layout : NULL;
 }
 
 		 /*******************************

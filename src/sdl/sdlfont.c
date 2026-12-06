@@ -66,7 +66,7 @@ ws_init_fonts(void)
 
 
 /* A new layout using the font's description, created from the same
- * context as the layout of the font itself, so text has the same
+ * context as the layouts of ws_text_layout(), so text has the same
  * metrics.  The caller must g_object_unref() it.
  */
 
@@ -238,8 +238,6 @@ ws_create_font(FontObj f)
 
   PangoFont *pf = pango_font_map_load_font(fontmap, context, desc);
   PangoFontMetrics *metrics = pango_font_get_metrics(pf, NULL);
-  PangoLayout *layout = pango_layout_new(context);
-  pango_layout_set_font_description(layout, desc);
 
   if ( notDefault(fixed) )
     assign(f, fixed_width, fixed);
@@ -249,7 +247,6 @@ ws_create_font(FontObj f)
   wsf->references = 1;
   wsf->font       = pf;
   wsf->desc       = desc;
-  wsf->layout     = layout;
   f->ws_ref = wsf;
 
 #if TRUST_PANGO_METRICS
@@ -311,6 +308,141 @@ ws_font_from_description(FontObj base, const PangoFontDescription *desc)
   return f ? f : base;
 }
 
+		 /*******************************
+		 *	  SHAPED TEXT CACHE	*
+		 *******************************/
+
+/* Laying out a text with Pango shapes it (harfbuzz), which is most of
+ * what drawing a short text costs.  Drawing used to put each text into
+ * the one layout of its font, throwing away the shaping of the text
+ * before it, so each repaint shaped every text again: in a graph of a
+ * thousand labels some 60% of a repaint.  We keep the layouts of the
+ * most recently used texts.
+ *
+ * All layouts share `context`.  pango_cairo_update_layout() puts the
+ * matrix and font options of the cairo context drawn on into it, and a
+ * layout shapes its text again only if that changed since it was
+ * shaped.  Repainting at the same scale thus shapes nothing.
+ */
+
+#define TEXT_LAYOUT_CACHE_SIZE 8192
+
+typedef struct text_layout
+{ WsFont	wsf;			/* font of the text */
+  char	       *text;			/* UTF-8, owned */
+  size_t	len;			/* bytes in text */
+  guint		hash;			/* of wsf and text */
+  PangoLayout  *layout;			/* text laid out in wsf */
+  GList		lru;			/* in text_layout_lru, data is me */
+} text_layout;
+
+static GHashTable *text_layouts;	/* text_layout -> itself */
+static GQueue	   text_layout_lru = G_QUEUE_INIT;	/* head: most recent */
+
+static guint
+text_layout_hash_key(WsFont wsf, const char *u, size_t len)
+{ guint h = (guint)((uintptr_t)wsf>>4) ^ 2166136261u;
+
+  for(size_t i=0; i<len; i++)
+  { h ^= (unsigned char)u[i];
+    h *= 16777619u;			/* FNV-1a */
+  }
+
+  return h;
+}
+
+static guint
+text_layout_hash(gconstpointer p)
+{ return ((const text_layout*)p)->hash;
+}
+
+static gboolean
+text_layout_equal(gconstpointer p1, gconstpointer p2)
+{ const text_layout *t1 = p1;
+  const text_layout *t2 = p2;
+
+  return ( t1->wsf == t2->wsf &&
+	   t1->len == t2->len &&
+	   memcmp(t1->text, t2->text, t1->len) == 0 );
+}
+
+static void
+free_text_layout(text_layout *tl)
+{ g_queue_unlink(&text_layout_lru, &tl->lru);
+  g_object_unref(tl->layout);
+  g_free(tl->text);
+  g_free(tl);
+}
+
+/**
+ * The layout of u[0..len) in font f, laid out (and thus shaped) once
+ * for as long as it stays in the cache.  The layout belongs to the
+ * cache: the caller must not change it and must not keep it beyond
+ * the next call.
+ */
+
+PangoLayout *
+ws_text_layout(FontObj f, const char *u, size_t len)
+{ WsFont wsf = ws_get_font(f);
+
+  if ( !wsf )
+    return NULL;
+
+  if ( !text_layouts )
+    text_layouts = g_hash_table_new(text_layout_hash, text_layout_equal);
+
+  text_layout probe = { .wsf = wsf, .text = (char*)u, .len = len,
+			.hash = text_layout_hash_key(wsf, u, len) };
+  text_layout *tl = g_hash_table_lookup(text_layouts, &probe);
+
+  if ( tl )
+  { if ( text_layout_lru.head != &tl->lru )
+    { g_queue_unlink(&text_layout_lru, &tl->lru);
+      g_queue_push_head_link(&text_layout_lru, &tl->lru);
+    }
+    return tl->layout;
+  }
+
+  if ( g_hash_table_size(text_layouts) >= TEXT_LAYOUT_CACHE_SIZE )
+  { text_layout *old = text_layout_lru.tail->data;
+
+    g_hash_table_remove(text_layouts, old);
+    free_text_layout(old);
+  }
+
+  tl = g_new0(text_layout, 1);
+  tl->wsf    = wsf;
+  tl->text   = g_memdup2(u, len);
+  tl->len    = len;
+  tl->hash   = probe.hash;
+  tl->layout = pango_layout_new(context);
+  tl->lru.data = tl;
+  pango_layout_set_font_description(tl->layout, wsf->desc);
+  pango_layout_set_text(tl->layout, u, len);
+  g_hash_table_add(text_layouts, tl);
+  g_queue_push_head_link(&text_layout_lru, &tl->lru);
+
+  return tl->layout;
+}
+
+static gboolean
+text_layout_of_font(gpointer key, gpointer value, gpointer wsf)
+{ text_layout *tl = key;
+
+  if ( tl->wsf == wsf )
+  { free_text_layout(tl);
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+static void
+flush_text_layouts(WsFont wsf)
+{ if ( text_layouts )
+    g_hash_table_foreach_remove(text_layouts, text_layout_of_font, wsf);
+}
+
 /**
  * Destroy the native font resource associated with the specified
  * FontObj on the given display.
@@ -324,10 +456,10 @@ ws_destroy_font(FontObj f)
   if ( wsf )
   { f->ws_ref = NULL;
     if ( --wsf->references == 0 )
-    { clean_width_cache(&wsf->wcache);
+    { flush_text_layouts(wsf);
+      clean_width_cache(&wsf->wcache);
       g_object_unref(wsf->font);
       pango_font_description_free(wsf->desc);
-      g_object_unref(wsf->layout);
       unalloc(sizeof(ws_font), wsf);
     }
   }

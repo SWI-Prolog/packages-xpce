@@ -881,16 +881,64 @@ pce_cairo_set_stroke_source(cairo_t *cr)
     pce_cairo_set_source_color(cr, context.colour);
 }
 
-static PangoLayout *
-pce_cairo_set_font(cairo_t *cr, FontObj pce)
-{ WsFont wsf = ws_get_font(pce);
-  if ( wsf )
-  { pango_cairo_update_layout(cr, wsf->layout);
-    return wsf->layout;
-  } else
-  { Cprintf("stub: No font for %s\n", pp(pce));
-    return NULL;
+/* Make the Pango context of the cached layouts (see ws_text_layout())
+ * follow the matrix and font options of cr.  pango_cairo_update_context()
+ * does that, but it also marks the context as changed each time it is
+ * called, even if nothing changed, and a layout of a changed context
+ * shapes its text again when used.  We therefore only call it if the
+ * matrix or font options differ from the ones we last put in, or if
+ * someone else updated the context since.
+ */
+
+static struct
+{ PangoContext *context;		/* context we last updated */
+  guint		serial;			/* its serial after that */
+  double	xx, yx, xy, yy;		/* matrix without translation */
+  unsigned long options;		/* hash of the merged font options */
+} pango_sync;
+
+static void
+pce_cairo_sync_pango(cairo_t *cr, PangoContext *pc)
+{ cairo_matrix_t m;
+  cairo_font_options_t *opts = cairo_font_options_create();
+  cairo_font_options_t *cropts = cairo_font_options_create();
+
+  cairo_get_matrix(cr, &m);
+  cairo_surface_get_font_options(cairo_get_target(cr), opts);
+  cairo_get_font_options(cr, cropts);
+  cairo_font_options_merge(opts, cropts);
+  unsigned long options = cairo_font_options_hash(opts);
+  cairo_font_options_destroy(cropts);
+  cairo_font_options_destroy(opts);
+
+  if ( pango_sync.context != pc ||
+       pango_sync.serial  != pango_context_get_serial(pc) ||
+       pango_sync.options != options ||
+       pango_sync.xx != m.xx || pango_sync.yx != m.yx ||
+       pango_sync.xy != m.xy || pango_sync.yy != m.yy )
+  { pango_cairo_update_context(cr, pc);
+    pango_sync.context = pc;
+    pango_sync.serial  = pango_context_get_serial(pc);
+    pango_sync.options = options;
+    pango_sync.xx = m.xx; pango_sync.yx = m.yx;
+    pango_sync.xy = m.xy; pango_sync.yy = m.yy;
   }
+}
+
+/* The layout of u[0..len) in font, shaped for cr.  It comes from the
+ * cache of ws_text_layout(): do not change it.
+ */
+
+static PangoLayout *
+pce_cairo_text_layout(cairo_t *cr, FontObj font, const char *u, size_t len)
+{ PangoLayout *layout = ws_text_layout(font, u, len);
+
+  if ( layout )
+    pce_cairo_sync_pango(cr, pango_layout_get_context(layout));
+  else
+    Cprintf("stub: No font for %s\n", pp(font));
+
+  return layout;
 }
 
 		 /*******************************
@@ -3036,8 +3084,7 @@ s_extents_utf8(const char *u, size_t ulen, FontObj font,
 	       PangoRectangle *ink, PangoRectangle *logical)
 { cairo_t *cr = ws_font_context();
   cairo_save(cr);
-  PangoLayout *layout = pce_cairo_set_font(cr, font);
-  pango_layout_set_text(layout, u, ulen);
+  PangoLayout *layout = pce_cairo_text_layout(cr, font, u, ulen);
   pango_layout_get_extents(layout, ink, logical);
   cairo_restore(cr);
 }
@@ -3240,8 +3287,7 @@ str_x_to_index(PceString s, int from, int to, FontObj font, int x,
 
   cairo_t *cr = ws_font_context();
   cairo_save(cr);
-  PangoLayout *layout = pce_cairo_set_font(cr, font);
-  pango_layout_set_text(layout, u, ulen);
+  PangoLayout *layout = pce_cairo_text_layout(cr, font, u, ulen);
 
   if ( x < 0 )
     x = 0;
@@ -3326,28 +3372,29 @@ s_print_utf8_scaled(const char *u, size_t len, int x, int y, FontObj font,
 
   Translate(x, y);
   cairo_new_path(CR);
-  PangoLayout *layout = pce_cairo_set_font(CR, font);
+  /* The layout holds this text only, so pango_layout_get_baseline()
+   * is that of this text: one with an emoji, whose glyph font has
+   * another baseline than the roman font, does not move the next.
+   */
+  PangoLayout *layout = pce_cairo_text_layout(CR, font, u, len);
   pce_cairo_set_source_color(CR, context.colour);
-  /* pango_layout_get_baseline reports the baseline of whatever text
-   * is currently in the layout, so set the text first — otherwise a
-   * previous call that rendered an emoji (whose glyph font has a
-   * different baseline than the roman font) makes the next plain-text
-   * call draw a few pixels off.  Visible as the "see😀aap" selection
-   * shifting the unselected tail. */
-  pango_layout_set_text(layout, u, len);
-  int baseline = pango_layout_get_baseline(layout);
-  double ty = y-P2D(baseline);
+  double ty = y-P2D(pango_layout_get_baseline(layout));
 
   if ( xscale < 1.0 )
   { cairo_save(CR);
     cairo_translate(CR, x, ty);
     cairo_scale(CR, xscale, 1.0);
-    /* The layout was synced to the unscaled matrix by
-       pce_cairo_set_font(); re-sync it so Pango shapes and hints for
-       the matrix we are actually drawing under. */
-    pango_cairo_update_layout(CR, layout);
+    /* Shape for the matrix we draw under, in a context of its own:
+     * putting the squeezed matrix into the context the cached layouts
+     * share would make all of them shape their text again.
+     */
+    PangoLayout *squeezed = pango_cairo_create_layout(CR);
+    pango_layout_set_font_description(squeezed,
+				      pango_layout_get_font_description(layout));
+    pango_layout_set_text(squeezed, u, len);
     cairo_move_to(CR, 0.0, 0.0);
-    pango_cairo_show_layout(CR, layout);
+    pango_cairo_show_layout(CR, squeezed);
+    g_object_unref(squeezed);
     cairo_restore(CR);
   } else
   { cairo_move_to(CR, x, ty);
@@ -3828,7 +3875,7 @@ markup_layout(cairo_t *cr, const markup_spec *m)
     }
   }
 
-  pango_cairo_update_layout(cr, layout);
+  pce_cairo_sync_pango(cr, pango_layout_get_context(layout));
 
   return layout;
 }
