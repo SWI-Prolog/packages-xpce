@@ -88,6 +88,7 @@ variable(gaps,       chain,       get,  "Fills of the space between the tiles").
 variable(closing,    bool := @off, get, "I am being destroyed").
 variable(drop_feedback, chain*,   get, "Outline of the drop that would happen").
 variable(sizing,     bool := @off, none, "A size is being imposed on me").
+variable(layout_pending, bool := @off, none, "Hidden while resized: lay out when shown").
 variable(window_label, name*,    get,  "Title a window in me asked for").
 
 class_variable(horizontal_resize_cursor, cursor, ew_resize,
@@ -563,7 +564,7 @@ size(TF, Size:size) :->
     send(TF, slot, sizing, @on),
     ignore(send_super(TF, size, Size)),
     send(TF, slot, sizing, @off),
-    send(TF, layout).
+    send(TF, layout_when_shown).
 
 %       ->layout_dialog is asked twice over: by the tab stack to find out
 %       how big the tabs would like to be, and again from ->size once it
@@ -577,8 +578,22 @@ size(TF, Size:size) :->
 layout_dialog(TF) :->
     "My windows are placed by <-tile, not by dialog layout"::
     (   get(TF, slot, sizing, @on)
-    ->  send(TF, layout)
+    ->  send(TF, layout_when_shown)
     ;   send(TF, layout_natural)
+    ).
+
+%       The tab stack gives every tab its size, the hidden ones too.
+%       Laying out a hidden tab resizes every window in it, which for
+%       an editor means laying out its text again; while the user drags
+%       the edge of the window that happens at each step, for each tab.
+%       A hidden tab therefore only notes that it has to be laid out and
+%       does so when it comes on top; see ->status.
+
+layout_when_shown(TF) :->
+    "->layout now if I am on top, else when I come on top"::
+    (   get(TF, status, hidden)
+    ->  send(TF, slot, layout_pending, @on)
+    ;   send(TF, layout)
     ).
 
 layout_natural(TF) :->
@@ -607,6 +622,7 @@ layout_natural(TF) :->
 
 layout(TF) :->
     "Distribute my area over my windows"::
+    send(TF, slot, layout_pending, @off),
     get(TF, content_size, size(W0, H0)),
     (   get(TF, root_tile, Tile)
     ->  W is max(W0, 0),
@@ -1266,6 +1282,11 @@ resize_cursor_variable(horizontal, horizontal_resize_cursor).
 status(TF, Status:{on_top,hidden}) :->
     "Tell my container I became the current tab"::
     send_super(TF, status, Status),
+    (   Status == on_top,
+        get(TF, slot, layout_pending, @on)
+    ->  send(TF, layout)
+    ;   true
+    ),
     (   Status == on_top,
         get(TF, is_displayed, @on),
         get(TF, container, tabbed_window, TabbedWindow),
