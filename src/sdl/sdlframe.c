@@ -1467,6 +1467,8 @@ sdl_frame_event(SDL_Event *ev)
 	return true;
       case SDL_EVENT_WINDOW_EXPOSED:
 	RedrawDisplayManager(TheDisplayManager());
+	if ( ChangedFrames )		/* painted here; do not paint it */
+	  deleteChain(ChangedFrames, fr); /* again from ws_dispatch() */
 	return ws_draw_frame(fr);
       case SDL_EVENT_WINDOW_MOVED:
 	set_frame_position(fr, ev->window.data1, ev->window.data2);
