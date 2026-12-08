@@ -3487,7 +3487,8 @@ pl_Cvprintf(const char *fmt, va_list args)
 { IOSTREAM *s = XPCE_OUTPUT();
 
   if ( s )
-  { Svfprintf(s, fmt, args);
+  { if ( !isUpdatingConsoleStream(s) )	/* do not trace the console */
+      Svfprintf(s, fmt, args);		/* painting this output */
     PL_release_stream(s);
   } else
   { vfprintf(stderr, fmt, args);
@@ -3501,7 +3502,7 @@ pl_Cputchar(int c)
   int rc;
 
   if ( s )
-  { rc = Sputcode(c, s);
+  { rc = isUpdatingConsoleStream(s) ? c : Sputcode(c, s);
     PL_release_stream(s);
   } else
   { rc = fputc(c, stderr);

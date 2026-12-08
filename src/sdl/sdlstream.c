@@ -44,6 +44,7 @@ socket_send(SOCKET s, const char *buf, int len)
 #endif
 #include <h/kernel.h>
 #include <h/unix.h>
+#include <gra/graphical.h>
 #include <txt/terminal.h>
 #include <unx/process.h>
 #include <unx/socket.h>
@@ -170,7 +171,9 @@ sdl_stream_event(SDL_Event *event)
     { TerminalImage ti = event->user.data2;
       if ( !onFlag(ti, F_FREED|F_FREEING) )
       { assert(instanceOfObject(ti, ClassTerminalImage));
+	FrameObj ofr = setUpdatingFrame(getFrameGraphical((Graphical)ti));
 	receiveTerminalImage(ti);
+	setUpdatingFrame(ofr);
       }
       processed_fd_watch(watch);
     }

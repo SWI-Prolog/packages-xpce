@@ -47,6 +47,7 @@
 #include <men/dialogitem.h>
 #include <men/textitem.h>
 #include <txt/i18n.h>
+#include <txt/terminal.h>
 #include <unx/file.h>
 #include <win/decorate.h>
 #include <win/display.h>
@@ -1372,7 +1373,9 @@ redrawWindow(PceWindow sw, Area a)
 
 status
 pceRedrawWindow(PceWindow sw)
-{ DEBUG(NAME_window,
+{ FrameObj ofr = setUpdatingFrame(getFrameWindow(sw, OFF));
+
+  DEBUG(NAME_window,
 	Cprintf("Redrawing %s (displayed: %s %screated)\n",
 		pp(sw), pp(sw->displayed),
 		createdWindow(sw) ? "" : "not "));
@@ -1421,6 +1424,7 @@ pceRedrawWindow(PceWindow sw)
   }
 
   deleteChain(ChangedWindows, sw);
+  setUpdatingFrame(ofr);
 
   succeed;
 }

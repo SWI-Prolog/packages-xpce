@@ -484,6 +484,7 @@ __pce_export bool	getPrologStreamTerminalImage(PceObject obj,
 						     IOSTREAM **in,
 						     IOSTREAM **out,
 						     IOSTREAM **error);
+__pce_export bool	isUpdatingConsoleStream(IOSTREAM *s);
 
 		/********************************
 		*       DEBUGGER INTERFACE	*

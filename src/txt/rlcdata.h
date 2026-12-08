@@ -285,6 +285,10 @@ typedef struct rlc_data
   int		caret_py;		/* Position of the caret in pixels */
   unsigned char	incomplete_cnt;		/* # incomplete chars */
   char		incomplete[MAX_INCOMPLETE]; /* Incomplete sequences */
+  IOSTREAM     *client_out;		/* Client output streams, to */
+  IOSTREAM     *client_err;		/* recognise debug output; see */
+  struct rlc_data *next_client;		/* isUpdatingConsoleStream() */
+  bool		in_updating_frame;	/* shown in UpdatingFrame */
 #ifdef HAVE_POSIX_OPENPT
   struct
   { bool      open;

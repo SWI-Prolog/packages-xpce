@@ -42,5 +42,6 @@
 COMMON(status)	makeClassTerminalImage(Class class);
 COMMON(status)	makeClassTerminalBlock(Class class);
 COMMON(status)	receiveTerminalImage(TerminalImage ti);
+COMMON(FrameObj) setUpdatingFrame(FrameObj fr);
 
 #endif /*XPCE_TXT_TERMINAL_H_INCLUDED*/

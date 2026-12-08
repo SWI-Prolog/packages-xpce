@@ -39,6 +39,7 @@
 #include <men/button.h>
 #include <men/textitem.h>
 #include <txt/i18n.h>
+#include <txt/terminal.h>
 #include <win/displaymgr.h>
 #include <win/frame.h>
 #include <win/tile.h>
@@ -1099,12 +1100,14 @@ ws_draw_frame(FrameObj fr)
   WsFrame wfr = fr->ws_ref;
   ASSERT_SDL_MAIN();
 
+  FrameObj ofr = setUpdatingFrame(fr);	/* see isUpdatingConsoleStream() */
   render_frame(fr);
   SDL_RenderPresent(wfr->ws_renderer);
   if ( wfr->resized_ns && !wfr->resize_cost_ns )	/* see defer_resize() */
     wfr->resize_cost_ns = SDL_GetTicksNS() - wfr->resized_ns + 1;
   DEBUG(NAME_sdl,
 	Cprintf("END ws_draw_frame(%s)\n", pp(fr)));
+  setUpdatingFrame(ofr);
 
   return true;
 }

@@ -438,6 +438,7 @@ static int	rlc_cluster_distance(RlcData b, int l1, int c1,
 static bool	rlc_selection_in_input(RlcData b, int *sl, int *sc,
 				       int *el, int *ec);
 static bool	rlc_selection_on_input(RlcData b);
+static void	init_client_terminals(void);
 static bool	rlc_first_input(RlcData b, int *sl, int *sc,
 					int *el, int *ec);
 static status	clearSelectionTerminalImage(TerminalImage ti);
@@ -4746,6 +4747,7 @@ makeClassTerminalImage(Class class)
 { declareClass(class, &terminal_image_decls);
 
   setRedrawFunctionClass(class, RedrawAreaTerminalImage);
+  init_client_terminals();
 
   succeed;
 }
@@ -7922,9 +7924,113 @@ rlc_make_buffer(int h)
   return b;
 }
 
+		 /*******************************
+		 *	 DEBUG OUTPUT LOOPS	*
+		 *******************************/
+
+/* In swipl-win, debug output of the xpce thread (debugpce/1) goes to
+ * the console.  Writing it changes the console, so its frame is laid
+ * out and painted again, which prints more debug output: the console
+ * would trace itself forever.  We therefore drop debug output aimed at
+ * a console while xpce is updating the frame that shows this console.
+ * Debug output about other frames still goes to the console.  Trace a
+ * console itself by sending the output of the xpce thread to a file.
+ *
+ * client_terminals lists the terminals that have client streams.  The
+ * client thread adds to it, without the xpce lock: the xpce thread may
+ * hold that lock while it waits for the client to connect.  Hence the
+ * list has a lock of its own.  Cprintf() releases the xpce lock before
+ * it writes, so setUpdatingFrame(), which runs with the xpce lock held,
+ * marks the consoles of the frame and isUpdatingConsoleStream() only
+ * compares stream pointers.  These are never dereferenced, so a stream
+ * that has been closed does no harm.
+ */
+
+static FrameObj UpdatingFrame;		/* frame being laid out or painted */
+static RlcData	 client_terminals;	/* terminals with client streams */
+static SDL_Mutex *client_terminals_lock;
+
+static void
+init_client_terminals(void)
+{ client_terminals_lock = SDL_CreateMutex();
+}
+
+static void
+add_client_terminal(RlcData b, IOSTREAM *out, IOSTREAM *err)
+{ SDL_LockMutex(client_terminals_lock);
+  b->client_out = out;
+  b->client_err = err;
+  if ( !b->next_client && client_terminals != b )
+  { b->next_client = client_terminals;
+    client_terminals = b;
+  }
+  SDL_UnlockMutex(client_terminals_lock);
+}
+
+static void
+remove_client_terminal(RlcData b)
+{ SDL_LockMutex(client_terminals_lock);
+  for(RlcData *p = &client_terminals; *p; p = &(*p)->next_client)
+  { if ( *p == b )
+    { *p = b->next_client;
+      b->next_client = NULL;
+      break;
+    }
+  }
+  SDL_UnlockMutex(client_terminals_lock);
+}
+
+/**
+ * Tell that xpce starts or stops updating `fr` (NULL: none).
+ *
+ * @return The frame that was being updated, to be restored.
+ */
+
+FrameObj
+setUpdatingFrame(FrameObj fr)
+{ FrameObj old = UpdatingFrame;
+
+  if ( fr != old )
+  { UpdatingFrame = fr;
+    SDL_LockMutex(client_terminals_lock);
+    for(RlcData b = client_terminals; b; b = b->next_client)
+      b->in_updating_frame = ( fr && b->object &&
+			       getFrameGraphical((Graphical)b->object) == fr );
+    SDL_UnlockMutex(client_terminals_lock);
+  }
+
+  return old;
+}
+
+/**
+ * Is `s` the output of a console in the frame xpce is updating?
+ */
+
+bool
+isUpdatingConsoleStream(IOSTREAM *s)
+{ bool rc = false;
+
+  if ( !PCEdebugging || !UpdatingFrame )
+    return false;
+
+  SDL_LockMutex(client_terminals_lock);
+  for(RlcData b = client_terminals; b; b = b->next_client)
+  { if ( s == b->client_out || s == b->client_err )
+    { rc = b->in_updating_frame;
+      break;
+    }
+  }
+  SDL_UnlockMutex(client_terminals_lock);
+
+  return rc;
+}
+
+
 static void
 rlc_destroy_buffer(RlcData b)
 { b->magic = 42;			/* so next gets errors */
+
+  remove_client_terminal(b);
 
   if ( b->lines )
   { int i;
@@ -13065,6 +13171,7 @@ getPrologStreamTerminalImage(Any obj,
       b->pty.client_fd[2] = Sfileno(e);
       b->pty.client_thread = pthread_self();
       b->pty.has_client_thread = true;
+      add_client_terminal(b, o, e);
       DEBUG(NAME_term,
 	    Cprintf("Registered client thread %d (%p)\n",
 		    PL_thread_self(), b->pty.client_thread));
@@ -13345,6 +13452,7 @@ getPrologStreamTerminalImage(Any obj,
 	b->ptycon.pl_streams[1] = o;
 	b->ptycon.pl_streams[2] = e;
 	register_client_streams(b, i, o, e);
+	add_client_terminal(b, o, e);
 
 	*in = i; *out = o; *err = e;
 	return true;
