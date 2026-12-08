@@ -6196,24 +6196,30 @@ test(unopened_link_says_so,
 %  The bar says what a click does.  A file link with a line is edited,
 %  a file without one may be handed to the application the desktop
 %  associates with it, which gets an alert icon if that application
-%  may run code from the file.
+%  may run code from the file.  The files must be absolute for the
+%  platform: on Windows, /tmp/x.pl is relative to the current drive and
+%  the terminal resolves it against its working directory.
 
 test(hovering_file_link_says_what_a_click_does,
      [ condition(needs([mouse])),
        setup(test_begin(T)),
        cleanup(move(T, 40, 5)),
-       Shown == [ 'Edit /tmp/x.pl:12'-false,
-                  'Edit /tmp/x.pl'-false,
-                  'Open /tmp/x.png'-false,
-                  'Open /tmp/x.jar'-true
-                ]
+       Shown == Expected
      ]) :-
+    link_test_file('x.pl',  PL),
+    link_test_file('x.png', PNG),
+    link_test_file('x.jar', JAR),
+    uri_file_name(PLURL,  PL),
+    uri_file_name(PNGURL, PNG),
+    uri_file_name(JARURL, JAR),
+    atom_concat(PLURL, '#12', PLURL12),
+    format(atom(EditLine), 'Edit ~w:12', [PL]),
+    format(atom(Edit),     'Edit ~w',    [PL]),
+    format(atom(OpenPNG),  'Open ~w',    [PNG]),
+    format(atom(OpenJAR),  'Open ~w',    [JAR]),
+    Expected = [ EditLine-false, Edit-false, OpenPNG-false, OpenJAR-true ],
     findall(Text-Alert,
-            ( member(URL, [ 'file:///tmp/x.pl#12',
-                            'file:///tmp/x.pl',
-                            'file:///tmp/x.png',
-                            'file:///tmp/x.jar'
-                          ]),
+            ( member(URL, [PLURL12, PLURL, PNGURL, JARURL]),
               link_on_row(T, 2, URL),
               move(T, 2, 2),
               term_report_text(T, Text),
@@ -6252,6 +6258,18 @@ test(link_feedback_can_be_turned_off,
     link_on_row(T, 2, 'https://example.com/off'),
     move(T, 2, 2),
     assertion(\+ term_report_shown(T)).
+
+%!  link_test_file(+Base, -File) is det.
+%
+%   File is an absolute file name for Base in a temporary directory that
+%   is absolute on this platform.  The file need not exist.
+
+link_test_file(Base, File) :-
+    (   current_prolog_flag(windows, true)
+    ->  Dir = 'C:/tmp'
+    ;   Dir = '/tmp'
+    ),
+    directory_file_path(Dir, Base, File).
 
 %!  link_on_row(+T, +Row, +URL) is det.
 %
