@@ -1215,6 +1215,7 @@ live_resize_event(const SDL_Event *ev)
 }
 
 
+#if defined(__APPLE__) || defined(__WINDOWS__)
 static bool SDLCALL
 live_resize_watch(void *closure, SDL_Event *ev)
 { (void)closure;
@@ -1275,11 +1276,24 @@ live_resize_watch(void *closure, SDL_Event *ev)
 
   return true;			/* ignored for event watches */
 }
+#endif
 
+
+/* Only for the platforms that have a modal loop.  On X11 and Wayland the
+ * watch would run from SDL's own event pump in ws_dispatch(), which
+ * runs unlocked.  On Wayland that pump delivers the RESIZED and EXPOSED
+ * events of a size change from inside SDL's configure handler, before
+ * SDL acknowledges the size.  We then painted the frame twice (once per
+ * event) and the throttle below never applied.  With a slow repaint
+ * the compositor's resize stalls ("not responding").
+ */
 
 void
 sdl_start_live_resize_watch(void)
-{ SDL_AddEventWatch(live_resize_watch, NULL);
+{
+#if defined(__APPLE__) || defined(__WINDOWS__)
+  SDL_AddEventWatch(live_resize_watch, NULL);
+#endif
 }
 
 
