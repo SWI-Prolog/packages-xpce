@@ -1621,7 +1621,8 @@ popup(T, Popup:popup*) :->
     send(T, slot, popup, Popup),
     (   Popup == @nil
     ->  send(T, slot, popup_gesture, @nil)
-    ;   send(T, slot, popup_gesture, popup_gesture(Popup))
+    ;   menu_gesture(Popup, G),
+        send(T, slot, popup_gesture, G)
     ).
 
 block_popup(T, Popup:popup*) :->
@@ -1629,8 +1630,21 @@ block_popup(T, Popup:popup*) :->
     send(T, slot, block_popup, Popup),
     (   Popup == @nil
     ->  send(T, slot, block_gesture, @nil)
-    ;   send(T, slot, block_gesture, popup_gesture(Popup))
+    ;   menu_gesture(Popup, G),
+        send(T, slot, block_gesture, G)
     ).
+
+%!  menu_gesture(+Popup, -Gesture) is det.
+%
+%   The gesture that opens Popup: the right   button,  with or without
+%   Shift.  While  an  application  such  as  vim,  `less --mouse' or
+%   tmux has asked for the mouse,  the   terminal  reports  every click
+%   without Shift to it, the right button included.  Shift is the user's
+%   way to the terminal itself,  as  it   is  in  xterm,  VTE, kitty,
+%   WezTerm and Ghostty, on MacOS too.
+
+menu_gesture(Popup, Gesture) :-
+    Gesture = popup_gesture(Popup, right, modifier(@default, up, up, up)).
 
 show_popup(T, Ev:event) :->
     "Open the popup for what the event is on"::

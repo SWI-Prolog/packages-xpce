@@ -322,6 +322,27 @@ button_meta(0x4).			% BUTTON_meta, idem
 button_gui(0x8).			% BUTTON_gui (Apple Command), idem
 click_double(0x020000).			% CLICK_TYPE_double, idem
 
+%!  opens_menu(+T, +Id, +Col, +Row, +Modifiers) is semidet.
+%
+%   True if pressing a button (event Id) on cell Col,Row with Modifiers
+%   down activates the popup gesture of the terminal.  The menu is
+%   cancelled again.
+
+opens_menu(terminal(_, xpce(_, TI)), Id, Col, Row, Modifiers) :-
+    foldl(modifier_mask, Modifiers, 0, Mask),
+    cell_pixel(TI, Col, Row, X, Y),
+    get(TI, slot, popup_gesture, G),
+    send(G, slot, status, inactive),
+    new(Ev, event(Id, TI, X, Y, Mask, 0)),
+    ignore(send(TI, event, Ev)),
+    drive(0.2),
+    get(G, status, active),
+    send(G, cancel, Ev).
+
+modifier_mask(shift,   M0, M) :- button_shift(B),   M is M0 \/ B.
+modifier_mask(control, M0, M) :- button_control(B), M is M0 \/ B.
+
+
 %!  term_foreground_process(+T, -PID) is semidet.
 %
 %   Process group of the process running in the terminal, if any.
@@ -3838,6 +3859,39 @@ test(shift_click_is_the_users,
     button_shift(Shift),
     tracking(T, [1000, 1006]),
     click(T, 10, 5, Shift),
+    assertion(client_reads(T, '')).
+
+test(right_click_is_the_applications,
+     [ condition(current_backend(epilog)),
+       setup(reports_begin(T)),
+       cleanup(reports_end(T))
+     ]) :-
+    %  The right button is a button like any other to an application
+    %  that took the mouse, so it does not open our menu.
+    tracking(T, [1000, 1006]),
+    assertion(\+ opens_menu(T, ms_right_down, 10, 5, [])),
+    assertion(client_reads(T, '^[[<2;11;6M')).
+
+test(shift_right_click_opens_the_menu,
+     [ condition(current_backend(epilog)),
+       setup(reports_begin(T)),
+       cleanup(reports_end(T))
+     ]) :-
+    %  ... and Shift is the way to the menu, as to the selection.  The
+    %  menu is where a link under the pointer can be opened or copied.
+    tracking(T, [1000, 1006]),
+    assertion(opens_menu(T, ms_right_down, 10, 5, [shift])),
+    assertion(client_reads(T, '')).
+
+test(shift_control_click_opens_the_menu,
+     [ condition(( current_backend(epilog),
+                   current_prolog_flag(apple, true) )),
+       setup(reports_begin(T)),
+       cleanup(reports_end(T))
+     ]) :-
+    %  Control-click is the MacOS secondary click; with Shift it is ours.
+    tracking(T, [1000, 1006]),
+    assertion(opens_menu(T, ms_left_down, 10, 5, [shift, control])),
     assertion(client_reads(T, '')).
 
 test(tracking_can_be_switched_off,

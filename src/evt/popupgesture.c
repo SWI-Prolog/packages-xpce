@@ -105,8 +105,24 @@ secondary click.  See isPopupEvent().  A gesture only tests <-button and
 up event itself and drag events are button independent.  That allows us
 to run the normal gesture machinery with <-button and <-modifier set to
 the click that actually arrived, rather than duplicating the activation
-sequence here.
+sequence here.  A gesture that does not care about Shift does not care
+about it for the emulated click either.
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+
+static Modifier
+emulatedPopupModifier(Modifier m)
+{ static Modifier any_shift = NULL;
+
+  if ( !isDefault(m->shift) )
+    return MODIFIER_control;
+
+  if ( !any_shift )
+  { any_shift = newObject(ClassModifier, DEFAULT, NAME_down, NAME_up, EAV);
+    protectObject(any_shift);
+  }
+
+  return any_shift;
+}
 
 static status
 dispatchPopupGesture(PopupGesture g, EventObj ev)
@@ -121,7 +137,7 @@ dispatchPopupGesture(PopupGesture g, EventObj ev)
     status rc;
 
     assign(g, button, getButtonEvent(ev));
-    assign(g, modifier, MODIFIER_control);
+    assign(g, modifier, emulatedPopupModifier(m));
     rc = eventGesture(g, ev);
     assign(g, button, button);
     assign(g, modifier, m);

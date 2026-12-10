@@ -834,8 +834,8 @@ rlc_alt_scroll(TerminalImage ti, EventObj ev)
  * other.
  *
  * Shift is the user's way out, as in xterm: a shifted event is never
- * reported, so selecting, pasting and scrolling back keep working
- * whatever the application asked for.  That is also why shift is not
+ * reported, so selecting, pasting, scrolling back and the popup menu
+ * keep working whatever the application asked for.  That is also why shift is not
  * among the modifiers we encode.
  */
 
