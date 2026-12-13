@@ -12598,6 +12598,9 @@ set_stream_properties(IOSTREAM *i, IOSTREAM *o, IOSTREAM *e)
 #include <termios.h>
 #include <sys/ioctl.h>
 #include <signal.h>
+#ifdef HAVE_STROPTS_H
+#include <stropts.h>
+#endif
 
 /* Getting SIGWINCH  on MacOS seems  to depend on  _POSIX_C_SOURCE and
    _DARWIN_C_SOURCE, but there seem to be no combination that actually
@@ -12640,7 +12643,24 @@ set_cloexec(int fd)
 
 static int
 open_pty_slave(RlcData b)
-{ return open(b->pty.slave_name, O_RDWR|O_NOCTTY|O_CLOEXEC);
+{ int fd = open(b->pty.slave_name, O_RDWR|O_NOCTTY|O_CLOEXEC);
+
+#ifdef I_PUSH
+/* On STREAMS systems (illumos, Solaris) a new pty slave is not a
+   terminal until the terminal emulation and line discipline modules
+   are pushed.  The modules belong to the device, not to the
+   descriptor, so rlc_reclaim_pty() reopening it must not push them a
+   second time.  I_FIND fails where STREAMS is absent, as on Linux
+   with an old glibc that still has <stropts.h>.
+*/
+  if ( fd >= 0 && ioctl(fd, I_FIND, "ldterm") == 0 )
+  { ioctl(fd, I_PUSH, "ptem");		/* see unx/process.c */
+    ioctl(fd, I_PUSH, "ldterm");
+    ioctl(fd, I_PUSH, "ttcompat");
+  }
+#endif
+
+  return fd;
 }
 
 /**
