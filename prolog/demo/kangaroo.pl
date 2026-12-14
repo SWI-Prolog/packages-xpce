@@ -446,7 +446,7 @@ frame(I, Palette, BaseX, BBox, SVG) :-
     maplist(svg_shape_(Shade, stroke(Outline, SW)), FarT, FarE),
     maplist(svg_shape_(Outline, stroke(Outline, SW2)), NearT, OutlineE),
     maplist(svg_shape_(Body, none), NearT, FillE),
-    Colours = _{belly:Belly, ear:EarC, eye:Outline, nose:Outline},
+    Colours = #{belly:Belly, ear:EarC, eye:Outline, nose:Outline},
     maplist(detail(S, DX, DY, Colours), Details, DetailE),
     append([[Head], FarE, OutlineE, FillE, DetailE, ["</svg>"]], Lines),
     atomic_list_concat(Lines, '\n', SVG0),

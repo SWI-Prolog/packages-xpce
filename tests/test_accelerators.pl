@@ -59,7 +59,7 @@ test_accelerators :-
 %   their name to Log.  Parts is a dict with the stack, tabs and
 %   buttons.
 
-tab_dialog(D, _{stack:TS, one:T1, two:T2,
+tab_dialog(D, #{stack:TS, one:T1, two:T2,
                 again:Again, apply1:A1, apply2:A2}, Log) :-
     new(Log, chain),
     new(D, dialog),
