@@ -180,7 +180,7 @@ field_bytes(bytes(Bytes), Bytes).
 int_bytes(Bits, Int, Bytes) :-
     N is Bits // 8,
     numlist(1, N, Is),
-    maplist([I,B]>>(B is (Int >> ((N-I)*8)) /\ 0xff), Is, Bytes).
+    maplist({Int,N}/[I,B]>>(B is (Int >> ((N-I)*8)) /\ 0xff), Is, Bytes).
 
 adler32(Bytes, Adler) :-
     foldl([X,A0-B0,A-B]>>( A is (A0+X) mod 65521,

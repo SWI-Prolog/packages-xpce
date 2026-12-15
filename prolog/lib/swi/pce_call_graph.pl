@@ -439,7 +439,9 @@ foreign_preds(Vertices, Foreign) :-
 %   show them.  The definition is then for running the code on a system
 %   that does not expand.  The goal_expansion clauses that count are
 %   those of the module of the predicate and those of `user` and
-%   `system` in the files of Scope.
+%   `system` in the files of Scope.  A module that does not define
+%   goal_expansion/2,4 inherits it from `system`; that does not count
+%   as a clause of the module.
 
 inlined_preds(Scope, Vertices, Inlined) :-
     scope_files(Scope, Files),
@@ -460,6 +462,8 @@ expanded_by(M, Head, Files) :-
     (   Expansion = goal_expansion(Head, _)
     ;   Expansion = goal_expansion(Head, _, _, _)
     ),
+    predicate_property(EM:Expansion, implementation_module(IM)),
+    IM == EM,                           % not inherited from system
     catch(clause(EM:Expansion, _, Ref), _, fail),
     (   EM == M
     ->  true
