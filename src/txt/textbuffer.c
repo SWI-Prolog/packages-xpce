@@ -2641,7 +2641,9 @@ insert_textbuffer(TextBuffer tb, intptr_t where, intptr_t times, PceString s)
 
 static status
 clear_textbuffer(TextBuffer tb)
-{ register_delete_textbuffer(tb, 0, tb->size);
+{ intptr_t oldsize = tb->size;
+
+  register_delete_textbuffer(tb, 0, tb->size);
 
   if ( tb->tb_bufferA != NULL )
     pceFree(tb->tb_bufferA);
@@ -2659,6 +2661,8 @@ clear_textbuffer(TextBuffer tb)
 
   while( notNil(tb->first_fragment) )		/* destroy fragments */
     freeObject(tb->first_fragment);
+  if ( oldsize > 0 )				/* update the editors */
+    shift_fragments(tb, 0, -oldsize);
   CmodifiedTextBuffer(tb, ON);
 
   succeed;

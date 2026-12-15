@@ -133,4 +133,28 @@ beyond_the_end(How, InText, EOF) :-
     (   Start0 > 0, Start0 < Size -> InText = true ; InText = Start0 ),
     send(V, destroy).
 
+%   Clearing the text buffer must update the editor.  Reloading a file
+%   (clear followed by inserting the new text) used to leave the start
+%   of the window beyond the end of the text, raising "More than 500
+%   lines???".
+
+test(clear_and_reload, [Start == 0, true(Caret =< Size)]) :-
+    new(V, view),
+    new(TB, text_buffer),
+    forall(between(1, 2000, I), send(TB, append, string('line %d\n', I))),
+    get(V, editor, E),
+    send(E, text_buffer, TB),
+    send(V, size, size(40, 10)),
+    get(TB, size, Size),
+    Mid is Size//2,
+    send(E, scroll_to, Mid),
+    get(E, text_image, TI),
+    send(TI, compute),
+    get(TB, contents, Text),
+    send(TB, clear),
+    send(TB, insert, 0, Text),
+    get(TI, start, Start),
+    get(E, caret, Caret),
+    send(V, destroy).
+
 :- end_tests(text_image).
