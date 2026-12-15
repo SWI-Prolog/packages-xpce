@@ -571,7 +571,9 @@ error:
 
 static status
 forkProcess(Process p, char **argv)
-{ if ( p->use_tty == ON )
+{ setupProcesses();		/* SIGCHLD of a fast child is lost if */
+				/* the handler is installed after fork() */
+  if ( p->use_tty == ON )
   { int master = -1, slave = -1;
     int pid;
 #if USE_GRANTPT
