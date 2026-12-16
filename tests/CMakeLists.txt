@@ -109,6 +109,7 @@ if(MULTI_THREADED)		# library(json_rpc_client) needs threads
 endif()
 xpce_test(syntax_table)
 xpce_test(emacs_c_mode)
+xpce_test(emacs_markdown_mode)
 xpce_test(camera)
 xpce_test(sdl_texture)
 

@@ -48,5 +48,10 @@ time.
         [],
         []).
 
+insert_line_comment(E, _Arg:[int]) :->
+    "Insert an HTML comment <!-- | --> and leave the caret inside"::
+    send(E, insert, '<!--  -->'),
+    send(E, backward_char, 4).
+
 :- emacs_end_mode.
 
