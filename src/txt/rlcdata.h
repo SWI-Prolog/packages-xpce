@@ -187,6 +187,8 @@ typedef struct rlc_data
   bool		sel_word;		/* Match this selection as a word */
   int		sel_org_line;		/* line origin of the selection */
   int		sel_org_char;		/* char origin of the selection */
+  bool		sel_anchored;		/* sel_org_* is where a gesture of */
+					/* ours started a selection */
   int		sel_start_line;		/* starting line for selection */
   int		sel_start_char;		/* starting char for selection */
   int		sel_end_line;		/* ending line for selection */

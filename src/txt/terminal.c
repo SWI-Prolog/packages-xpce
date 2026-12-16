@@ -369,6 +369,7 @@ static void	rlc_init_text_dimensions(RlcData b, FontObj f);
 static int	rlc_add_lines(RlcData b, int here, int add);
 static void	rlc_start_selection(RlcData b, int x, int y);
 static void	rlc_extend_selection(RlcData b, int x, int y);
+static void	rlc_drop_selection(RlcData b);
 static void	rlc_word_selection(RlcData b, int x, int y);
 static void	rlc_line_selection(RlcData b, int x, int y);
 static bool	rlc_has_selection(RlcData b);
@@ -1039,6 +1040,14 @@ rlc_mouse_event(TerminalImage ti, EventObj ev)
   b->mouse_col = col;
   b->mouse_row = row;
 
+  /* A press the application takes starts a gesture of its own, and
+   * many make a selection of their own with it.  Ours, and the place it
+   * started, are then not what the user is working on: a Shift-click
+   * that extended them would pick text the user never saw selected.
+   */
+  if ( kind == MOUSE_PRESS )
+    rlc_drop_selection(b);
+
   rlc_mouse_report(b, cb, col, row, kind == MOUSE_RELEASE);
 
   return true;
@@ -1338,12 +1347,21 @@ eventTerminalImage(TerminalImage ti, EventObj ev)
     if ( instanceOfObject(ev->window, ClassWindow) )
       focusWindow(ev->window, (Graphical)ti, NIL, DEFAULT,
 		  getButtonEvent(ev));
-    if ( valInt(ev->buttons) & BUTTON_shift )
-    { rlc_extend_selection(b, valInt(x), valInt(y));
-    } else
-    { Name multi = getMulticlickEvent(ev);
+    Name multi = getMulticlickEvent(ev);
 
-      if ( multi == NAME_double )
+    /* Shift-click extends the selection from where it started.  While
+     * an application takes the mouse, Shift is also the only way to
+     * our own gestures, so there Shift with a double or triple click
+     * selects a word or line as it does without Shift elsewhere.
+     */
+    if ( (valInt(ev->buttons) & BUTTON_shift) &&
+	 !(b->mouse_tracking && multi != NAME_single) )
+    { if ( b->sel_anchored )
+	rlc_extend_selection(b, valInt(x), valInt(y));
+      else
+	rlc_start_selection(b, valInt(x), valInt(y));
+    } else
+    { if ( multi == NAME_double )
       { rlc_word_selection(b, valInt(x), valInt(y));
       } else if ( multi == NAME_triple )
       { rlc_line_selection(b, valInt(x), valInt(y));
@@ -5440,6 +5458,19 @@ rlc_first_input(RlcData b, int *sl, int *sc, int *el, int *ec)
 }
 
 
+/* A gesture of ours starts a selection at (line, chr): extending it
+ * keeps that end.  A double or triple click anchors it too, rather than
+ * leaving that to the click before it, which need not be on the same
+ * cell.
+ */
+
+static void
+rlc_anchor_selection(RlcData b, int line, int chr)
+{ b->sel_org_line = line;
+  b->sel_org_char = chr;
+  b->sel_anchored = true;
+}
+
 static void
 rlc_start_selection(RlcData b, int x, int y)
 { int l, c;
@@ -5447,9 +5478,21 @@ rlc_start_selection(RlcData b, int x, int y)
   rlc_translate_mouse(b, x, y, &l, &c);
   b->sel_unit = SEL_CHAR;
   b->sel_word = false;
-  b->sel_org_line = l;
-  b->sel_org_char = c;
+  rlc_anchor_selection(b, l, c);
   rlc_set_selection(b, l, c, l, c);
+}
+
+
+/* Forget the selection and where it started, as when the text it was
+ * made over is gone.
+ */
+
+static void
+rlc_drop_selection(RlcData b)
+{ b->sel_word     = false;
+  b->sel_unit     = SEL_CHAR;
+  b->sel_anchored = false;
+  rlc_set_selection(b, 0, 0, 0, 0);
 }
 
 static const uchar_t *
@@ -5520,6 +5563,7 @@ rlc_word_selection(RlcData b, int x, int y)
   b->sel_word = true;
 
   rlc_translate_mouse(b, x, y, &l, &c);
+  rlc_anchor_selection(b, l, c);
   if ( rlc_between(b, b->first, b->last, l) )
   { RlcTextLine tl = &b->lines[l];
 
@@ -5559,6 +5603,7 @@ rlc_line_selection(RlcData b, int x, int y)
 
   b->sel_word = false;
   rlc_translate_mouse(b, x, y, &l, &c);
+  rlc_anchor_selection(b, l, c);
   if ( rlc_between(b, b->first, b->last, l) )
   { RlcTextLine tl = &b->lines[l];
 
@@ -9187,6 +9232,7 @@ rlc_set_height(RlcData b, int h)
        rlc_remap_line(b, b->sel_end_line,   drop) == LINE_DROPPED )
   { b->sel_org_line = b->sel_start_line = b->sel_end_line = b->first;
     b->sel_org_char = b->sel_start_char = b->sel_end_char = 0;
+    b->sel_anchored = false;
   }
   b->sel_org_line   = rlc_remap_kept(b, b->sel_org_line,   drop);
   b->sel_start_line = rlc_remap_kept(b, b->sel_start_line, drop);
@@ -11081,6 +11127,7 @@ rlc_set_dec_mode(RlcData b, int mode)
 	 */
 	if ( rlc_isearching(b) )
 	  endIsearchTerminalImage(b->object, OFF);
+	rlc_drop_selection(b);		/* its text goes as well */
 	rlc_save_screen(b);
 	rlc_erase_display(b);
       }
@@ -11145,7 +11192,8 @@ rlc_clear_dec_mode(RlcData b, int mode)
        * one comes out of a pseudo console as its client goes away.
        */
       if ( rlc_alt_screen(b) )
-      { rlc_erase_display(b);
+      { rlc_drop_selection(b);		/* made over the application's text */
+	rlc_erase_display(b);
 	rlc_restore_screen(b);
       }
       break;

@@ -581,6 +581,16 @@ term_selection(terminal(_, xpce(_, TI)), Atom) :-
 term_has_selection(terminal(_, xpce(_, TI))) :-
     send(TI, has_selection).
 
+%!  has_selection(+T, -Bool) is det.
+%
+%   Bool is `true` if the terminal has a selection, else `false`.
+
+has_selection(T, Bool) :-
+    (   term_has_selection(T)
+    ->  Bool = true
+    ;   Bool = false
+    ).
+
 %!  term_selection_string(+T, -Atom) is det.
 %
 %   The selection as the terminal is matching it, '' when it is not
@@ -2486,6 +2496,24 @@ test(entering_the_alternate_screen_twice,
     normal_screen(T),
     assert_rows(T, [l1,l2,l3]).
 
+test(the_alternate_screen_drops_the_selection,
+     [ setup(current_test_terminal(T)),
+       cleanup(normal_screen(T)),
+       [InAlt, After] == [false, false]
+     ]) :-
+    %  A selection is made over text, which the switch to the other
+    %  screen takes away.  Kept, it highlighted and copied whatever came
+    %  in its place, and a Shift-click extended it from there.
+    paint(T, [l1,l2,l3]),
+    drag(T, 1, 0, 2, 1),
+    assertion(term_has_selection(T)),
+    alt_screen(T, 'ALT'),
+    has_selection(T, InAlt),
+    drag(T, 1, 0, 2, 0),
+    assertion(term_has_selection(T)),
+    normal_screen(T),
+    has_selection(T, After).
+
 test(resizing_the_alternate_screen_rewraps_the_one_under_it,
      [ setup(current_test_terminal(T)),
        cleanup(( normal_screen(T), resize_cols(T, 80, _) ))
@@ -3860,6 +3888,74 @@ test(shift_click_is_the_users,
     tracking(T, [1000, 1006]),
     click(T, 10, 5, Shift),
     assertion(client_reads(T, '')).
+
+%!  shift_double_click(+T, +Col, +Row) is det.
+%
+%   As term_double_click/3, with Shift held for both clicks, so that
+%   neither is reported to an application that takes the mouse.
+
+shift_double_click(T, Col, Row) :-
+    button_shift(Shift),
+    click_double(Double),
+    term_rows(T, Rows),
+    Last is Rows-1,
+    term_click(T, 0, Last, Shift),
+    Buttons is Shift \/ Double,
+    term_click(T, Col, Row, Buttons).
+
+%!  words_line(+T, -Row) is det.
+%
+%   Write a line of three words where the caret is, Row being the row
+%   it ends up on: the one above the caret, as writing it on the last
+%   row scrolls the screen.  Not on a row of its choosing: the client
+%   writes below the caret, over rows that already hold text if it is
+%   moved up.
+
+words_line(T, Row) :-
+    out(T, 'hello brave world\r\n'),
+    cursor(T, _, Below),
+    Row is Below-1.
+
+test(shift_double_click_selects_a_word,
+     [ setup(reports_begin(T)),
+       cleanup(reports_end(T)),
+       Text == brave
+     ]) :-
+    %  With the mouse taken, Shift is the only way to our gestures, so
+    %  it does not turn a double click into extending the selection.
+    tracking(T, [1000, 1006]),
+    words_line(T, Row),
+    shift_double_click(T, 7, Row),
+    term_selection(T, Text).
+
+test(shift_click_extends_a_shift_double_clicked_word,
+     [ setup(reports_begin(T)),
+       cleanup(reports_end(T)),
+       Text == 'brave world'
+     ]) :-
+    tracking(T, [1000, 1006]),
+    words_line(T, Row),
+    shift_double_click(T, 7, Row),
+    button_shift(Shift),
+    click(T, 16, Row, Shift),
+    term_selection(T, Text).
+
+test(a_reported_press_drops_our_selection,
+     [ setup(reports_begin(T)),
+       cleanup(reports_end(T)),
+       [Dropped, Started] == [false, false]
+     ]) :-
+    %  The press is the application's, which may start a selection of
+    %  its own.  A Shift-click after it extended ours from where that
+    %  started, selecting text the user never saw selected.
+    tracking(T, [1000, 1006]),
+    words_line(T, Row),
+    shift_double_click(T, 7, Row),
+    click(T, 2, Row),
+    has_selection(T, Dropped),
+    button_shift(Shift),
+    click(T, 16, Row, Shift),             % starts a selection, empty
+    has_selection(T, Started).
 
 test(right_click_is_the_applications,
      [ condition(current_backend(epilog)),
