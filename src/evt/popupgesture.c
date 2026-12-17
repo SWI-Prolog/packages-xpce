@@ -136,11 +136,13 @@ dispatchPopupGesture(PopupGesture g, EventObj ev)
   { Name button = g->button;
     status rc;
 
+    addCodeReference(m);	/* g may hold the only reference */
     assign(g, button, getButtonEvent(ev));
     assign(g, modifier, emulatedPopupModifier(m));
     rc = eventGesture(g, ev);
     assign(g, button, button);
     assign(g, modifier, m);
+    delCodeReference(m);
 
     return rc;
   }
