@@ -63,7 +63,8 @@
               [el_unwrap/1, el_history_events/2, el_add_history/2, el_wrap/1]).
 :- use_module(library(solution_sequences), [distinct/2]).
 :- use_module(library(lists), [reverse/2, member/2, nth0/3]).
-:- use_module(library(apply), [exclude/3]).
+:- autoload(library(epilog_safe), [code_issues/2]).
+:- use_module(library(apply), [exclude/3, maplist/3]).
 :- use_module(library(option),
               [meta_options/3, option/3, option/2, merge_options/3,
                select_option/3]).
@@ -75,7 +76,7 @@
 :- use_module(library(thread), [call_in_thread/2, call_in_thread/3]).
 :- autoload(library(pce_symbol_picker), [symbol_picker/1]).
 :- autoload(library(pce_drop_target),
-            [drop_target_event/4, drop_target_show_rejected/3]).
+            [drop_target_event/5, drop_target_show_rejected/3]).
 :- autoload(library(desktop), [desktop_open/1]).
 :- autoload(library(open_document), [open_document_method/2]).
 :- autoload(library(process), [process_create/3, process_wait/2]).
@@ -1481,8 +1482,10 @@ event(T, Ev:event) :->
     ;   send(Ev, is_popup)
     ->  send(T, show_popup, Ev)
     ;   drop_target_event(T, Ev,
-                          'Drop Prolog source file(s) to consult',
-                          epilog_consult_drop)
+                          'Drop Prolog files or code to load, \c
+                           or a query to run',
+                          epilog_consult_drop,
+                          epilog_text_drop)
     ).
 
 %   `terminal_image ->hover_message` sends ->link_feedback when the
@@ -2089,6 +2092,99 @@ epilog_consult_drop(Terminal, Paths) :-
         drop_target_show_rejected(Terminal, Msg, 1.5)
     ;   true
     ).
+
+%!  epilog_text_drop(+Terminal, +Text) is det.
+%
+%   Drop-target callback for text, e.g., code dragged from a web page.
+%   Text that starts with `?-` is a query, which we type at the prompt
+%   without running it: the user must read it and press Enter.  Other
+%   text is a program, which we load by typing `[user].` and the program,
+%   such that the user sees what is loaded.  If library(epilog_safe)
+%   finds issues, we ask the user first.
+
+epilog_text_drop(Terminal, Text) :-
+    split_string(Text, "", " \t\r\n", [Stripped]),
+    (   string_concat("?-", QueryText, Stripped)
+    ->  epilog_drop_query(Terminal, QueryText)
+    ;   epilog_drop_program(Terminal, Stripped)
+    ).
+
+epilog_drop_query(Terminal, QueryText) :-
+    (   query_line(QueryText, Line)
+    ->  (   get(Terminal, input, tuple(TextObj, Tail))
+        ->  format(string(Cmd), '~s', [Line]),
+            (   get(TextObj, size, 0)
+            ->  send(Terminal, send, Cmd)
+            ;   send(Terminal, clear_input),
+                send(Terminal, send, Cmd),
+                send(Terminal, saved_input, saved(TextObj, Tail))
+            )
+        ;   drop_target_show_rejected(Terminal,
+                                      'Not waiting for a query', 1.5)
+        )
+    ;   drop_target_show_rejected(Terminal,
+                                  'Syntax error in dropped query', 1.5)
+    ).
+
+%!  query_line(+Text, -Line) is semidet.
+%
+%   Line is the query in Text, up to and including the full stop, on
+%   a single line.  Fails if Text does not start with a valid term.
+
+query_line(Text, Line) :-
+    setup_call_cleanup(
+        open_string(Text, In),
+        catch(( read_term(In, _, [module(user)]),
+                character_count(In, End)
+              ),
+              error(syntax_error(_), _),
+              fail),
+        close(In)),
+    sub_string(Text, 0, End, _, QueryText),
+    split_string(QueryText, "\n", "", [First|Rest]),
+    maplist(strip_leading_blanks, Rest, Stripped),
+    atomic_list_concat([First|Stripped], ' ', Line0),
+    split_string(Line0, "", " \t\r", [Line]).
+
+strip_leading_blanks(String, Stripped) :-
+    split_string(String, "", " \t\r", [Stripped]).
+
+%!  epilog_drop_program(+Terminal, +Code) is det.
+%
+%   Load Code by pasting `[user].` and the code at the prompt, followed
+%   by Enter and end-of-file, such that the user sees what is loaded.
+%   The paste uses bracketed paste mode: newlines do not end the input
+%   and tabs do not complete.  When the toplevel runs `[user].`, the
+%   code is already in the input buffer.  If library(epilog_safe)
+%   finds issues, the user must confirm first.
+
+epilog_drop_program(Terminal, Code) :-
+    (   get(Terminal, input, tuple(TextObj, Tail))
+    ->  code_issues(Code, Issues),
+        (   (   Issues == []
+            ->  true
+            ;   confirm_drop_issues(Terminal, Issues)
+            )
+        ->  format(string(Input), "[user].~n~s", [Code]),
+            (   get(TextObj, size, 0)
+            ->  true
+            ;   send(Terminal, clear_input),
+                send(Terminal, saved_input, saved(TextObj, Tail))
+            ),
+            send(Terminal, send_input, Input),
+            send(Terminal, send, "\r\u0004")
+        ;   true
+        )
+    ;   drop_target_show_rejected(Terminal, 'Not waiting for a query', 1.5)
+    ).
+
+confirm_drop_issues(Terminal, Issues) :-
+    atomic_list_concat(Issues, '\n    ', IssueText),
+    format(string(Msg),
+           'The dropped code may affect more than this Prolog session:~n~n\c
+           ~t~4|~w~n~nLoad it anyway?',
+           [IssueText]),
+    send(@display, confirm, Terminal, 'Load dropped code?', '%s', Msg).
 
 split_dropped_files([], [], []).
 split_dropped_files([P|T], [P|PR], O) :-

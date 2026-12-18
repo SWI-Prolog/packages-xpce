@@ -188,7 +188,7 @@ set(XPCE_DATA_prolog_lib area.pl autowin.pl dragdict.pl dragdrop.pl
     pce_backcomp.pl xdot.pl graphviz_term.pl focus_graph.pl graphviz_graph.pl
     graphviz_layout.pl)
 if(EPILOG)
-    list(APPEND XPCE_DATA_prolog_lib epilog.pl)
+    list(APPEND XPCE_DATA_prolog_lib epilog.pl epilog_safe.pl)
 endif()
 
 if(NOT WIN32)

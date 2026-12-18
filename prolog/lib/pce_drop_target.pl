@@ -34,6 +34,8 @@
 
 :- module(pce_drop_target,
           [ drop_target_event/4,           % +Target, +Event, +Hint, :OnComplete
+            drop_target_event/5,           % +Target, +Event, +Hint, :OnFiles,
+                                           % :OnText
             drop_target_show_hint/3,       % +Target, +Text, +Colour
             drop_target_clear_hint/1,      % +Target
             drop_target_show_rejected/3    % +Target, +Text, +Delay
@@ -47,7 +49,8 @@
 :- pce_autoload(partof_hyper, library(hyper)).
 
 :- meta_predicate
-    drop_target_event(+, +, +, 2).
+    drop_target_event(+, +, +, 2),
+    drop_target_event(+, +, +, 2, 2).
 
 /** <module> Drag-and-drop file/text overlay and multi-file collector
 
@@ -71,6 +74,9 @@ my_open_files(Target, Files) :-
     forall(member(F, Files), open_file(Target, F)).
 ==
 
+drop_target_event/5 also accepts dropped text, for example code dragged
+from a web browser.  Its OnText callback receives the text as a string.
+
 The overlay disappears on drop_complete, which SDL3 also fires when
 the user drags out of the window without releasing, so no explicit
 drag-leave handling is required.
@@ -92,16 +98,25 @@ are needed.
 %   `call(OnComplete, Target, Files)` with Files a non-empty list of OS
 %   paths.
 
-drop_target_event(Target, Ev, Hint, _) :-
+drop_target_event(Target, Ev, Hint, OnComplete) :-
+    drop_target_event(Target, Ev, Hint, OnComplete, no_text).
+
+%!  drop_target_event(+Target, +Event, +Hint, :OnFiles, :OnText) is semidet.
+%
+%   As drop_target_event/4, but if text rather than files is dropped,
+%   call call(OnText, Target, Text), where Text is a string.  If OnText
+%   is no_text/2, dropped text is ignored.
+
+drop_target_event(Target, Ev, Hint, _, _) :-
     send(Ev, is_a, drop_position),
     !,
     drop_target_start(Target, Hint).
-drop_target_event(Target, Ev, _, _) :-
+drop_target_event(Target, Ev, _, _, _) :-
     send(Ev, is_a, drop_file),
     !,
     get(Ev, path, Path),
     drop_target_collect(Target, Path).
-drop_target_event(Target, Ev, _, _) :-
+drop_target_event(Target, Ev, _, _, _) :-
     send(Ev, is_a, drop_text),
     drop_text_is_file_list,
     get(Ev, text, TextObj),
@@ -110,10 +125,18 @@ drop_target_event(Target, Ev, _, _) :-
     !,
     forall(member(Path, Paths),
            drop_target_collect(Target, Path)).
-drop_target_event(Target, Ev, _, OnComplete) :-
+drop_target_event(Target, Ev, _, _, OnText) :-
+    strip_module(OnText, _, Plain),
+    Plain \== no_text,
+    send(Ev, is_a, drop_text),
+    !,
+    get(Ev, text, TextObj),
+    get(TextObj, value, Text),
+    drop_target_collect_text(Target, Text).
+drop_target_event(Target, Ev, _, OnFiles, OnText) :-
     send(Ev, is_a, drop_complete),
     !,
-    drop_target_finish(Target, OnComplete).
+    drop_target_finish(Target, OnFiles, OnText).
 
 %!  drop_text_is_file_list is semidet.
 %
@@ -170,15 +193,36 @@ drop_target_collect(Target, Path) :-
     ),
     send(Chain, append, Path).
 
-drop_target_finish(Target, OnComplete) :-
+no_text(_, _).
+
+%   SDL on X11 and Wayland sends a drop_text event for each line of
+%   the dropped text, skipping empty lines.
+
+drop_target_collect_text(Target, Line) :-
+    (   get(Target, attribute, drop_text, Str)
+    ->  send(Str, append, string('\n%s', Line))
+    ;   send(Target, attribute, drop_text, string('%s', Line))
+    ).
+
+drop_target_finish(Target, OnFiles, OnText) :-
     drop_target_clear_hint(Target),
     (   get(Target, attribute, drop_files, Chain)
     ->  send(Target, delete_attribute, drop_files),
         chain_list(Chain, Files)
     ;   Files = []
     ),
+    (   get(Target, attribute, drop_text, Str)
+    ->  send(Target, delete_attribute, drop_text),
+        get(Str, value, Value),
+        atom_string(Value, Text)
+    ;   Text = ""
+    ),
     (   Files \== []
-    ->  call(OnComplete, Target, Files)
+    ->  call(OnFiles, Target, Files)
+    ;   Text \== "",
+        strip_module(OnText, _, Plain),
+        Plain \== no_text
+    ->  call(OnText, Target, Text)
     ;   true
     ).
 
