@@ -611,22 +611,30 @@ test(zoom_in_is_limited, XX =:= 8) :-
 
 :- begin_tests(sdl_event_lifetime).
 
+%   Events created before the first count, e.g., while opening the
+%   frame, may be freed while we move the mouse, so the count may go
+%   down.  A leak makes it go up by about the number of moves.
+
 test(motion_events_are_freed,
      [ setup(( new(W, window('', size(200, 200))),
                get(W, frame, F),
                send(F, open)
              )),
        cleanup(send(F, destroy)),
-       Leaked == 0
+       true(Leaked =< 0)
      ]) :-
     sdl(F, mouse_motion, [x=50, y=50]),   % area_enter + loc_move
+    move_mouse(F, 20),
     live_events(Live0),
-    forall(between(1, 20, I),
-           ( X is 50+I,
-             sdl(F, mouse_motion, [x=X, y=50])
-           )),
+    move_mouse(F, 200),
     live_events(Live),
     Leaked is Live-Live0.
+
+move_mouse(F, N) :-
+    forall(between(1, N, I),
+           ( X is 50+I mod 100,
+             sdl(F, mouse_motion, [x=X, y=50])
+           )).
 
 live_events(Live) :-
     get(@pce, convert, event, class, Class),
