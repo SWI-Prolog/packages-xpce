@@ -704,34 +704,6 @@ get_xy_event_frame(EventObj ev, FrameObj fr, bool sub, double *rx, double *ry)
 }
 
 
-static void
-get_xy_event_device(EventObj ev, Device dev, bool sub, double *rx, double *ry)
-{ int ox, oy;
-  PceWindow sw = getWindowGraphical((Graphical) dev);
-
-  if ( !sw )
-  { *rx = 0; *ry = 0;
-    return;				/* generate an error? */
-  }
-
-  get_xy_event_window(ev, sw, OFF, sub, rx, ry);
-
-  if ( hasTransformInDeviceChain(dev) )
-  { double lx, ly;
-    if ( windowToDeviceLocalCoord(dev, *rx, *ry, &lx, &ly) )
-    { *rx = whole_pixel(lx, sub);
-      *ry = whole_pixel(ly, sub);
-      return;
-    }
-    /* singular or detached: fall through to the offset path */
-  }
-
-  offsetDeviceGraphical(dev, &ox, &oy);
-  *rx -= ox + event_coord(dev->offset->x, sub);
-  *ry -= oy + event_coord(dev->offset->y, sub);
-}
-
-
 /* A graphical of a window's fixed layer is placed, painted and
  * hit-tested in the coordinates of what is on screen, so the scroll
  * offset must not be taken off again here.  See <-fixed_graphicals in
@@ -752,6 +724,35 @@ in_fixed_layer(Graphical gr)
   }
 
   return false;
+}
+
+
+static void
+get_xy_event_device(EventObj ev, Device dev, bool sub, double *rx, double *ry)
+{ int ox, oy;
+  PceWindow sw = getWindowGraphical((Graphical) dev);
+
+  if ( !sw )
+  { *rx = 0; *ry = 0;
+    return;				/* generate an error? */
+  }
+
+  get_xy_event_window(ev, sw, in_fixed_layer((Graphical)dev) ? ON : OFF,
+		      sub, rx, ry);
+
+  if ( hasTransformInDeviceChain(dev) )
+  { double lx, ly;
+    if ( windowToDeviceLocalCoord(dev, *rx, *ry, &lx, &ly) )
+    { *rx = whole_pixel(lx, sub);
+      *ry = whole_pixel(ly, sub);
+      return;
+    }
+    /* singular or detached: fall through to the offset path */
+  }
+
+  offsetDeviceGraphical(dev, &ox, &oy);
+  *rx -= ox + event_coord(dev->offset->x, sub);
+  *ry -= oy + event_coord(dev->offset->y, sub);
 }
 
 

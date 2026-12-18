@@ -123,6 +123,17 @@ move_to(P, X, Y, Events) :-
 classes(Chain, Names) :-
     findall(N, (member_chain(G, Chain), get(G, class_name, N)), Names).
 
+%!  device_window(-Picture) is det.
+%
+%   As window/3, with a fixed device at 200,40 holding a box.
+
+device_window(P) :-
+    window(P, _A, _B),
+    send(P, display_fixed, new(D, device), point(200, 40)),
+    send(D, display, new(C, tfg_box(16, 16)), point(0, 0)),
+    send(C, tag, member),
+    send(D, compute).                   % as painting it would
+
 
 :- begin_tests(fixed_graphicals).
 
@@ -203,6 +214,27 @@ test(while_one_that_scrolls_is_entered_where_it_has_moved_to,
     send(P, scroll_to, point(50, 0)),   % it sits at 100,2 in the content
     move_to(P, 105, 5, Away),           % where it was on screen
     move_to(P, 55, 5, Along).           % where it is now
+
+%       A device in the fixed layer passes events on to its members in
+%       the coordinates of what is on screen, scrolled or not.  An
+%       overlay_toolbar is such a device.
+
+test(a_member_of_a_fixed_device_is_clicked, true(What == member-5-5)) :-
+    device_window(P),
+    click(P, 205, 45, What).
+
+test(and_still_clicked_at_that_place_when_scrolled,
+     true(What == member-5-5)) :-
+    device_window(P),
+    send(P, scroll_to, point(0, 300)),
+    click(P, 205, 45, What).
+
+test(and_still_entered_at_that_place_when_scrolled,
+     true(Kinds == [member-enter])) :-
+    device_window(P),
+    send(P, scroll_to, point(0, 300)),
+    move_to(P, 205, 45, Events),
+    sort(Events, Kinds).                % a device passes area_enter on
 
 test(content_area_is_visible_when_the_window_draws_no_bar,
      true(Same == true)) :-
