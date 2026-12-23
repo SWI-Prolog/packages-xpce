@@ -262,6 +262,13 @@ test(page_down, Label == Expected) :-
     expected('Ctrl-Shift-PgDn', '⌃⇧⇟', Expected),
     label('\\C-\\S-<page_down>', Label).
 
+test(click, Label == Expected) :-
+    expected('Ctrl-Click', '⌘Click', Expected),
+    (   current_prolog_flag(apple, true)
+    ->  label('\\s-<click>', Label)
+    ;   label('\\C-<click>', Label)
+    ).
+
 :- end_tests(key_label).
 
 
