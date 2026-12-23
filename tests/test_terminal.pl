@@ -179,6 +179,7 @@ terminal_test_unit(terminal_isearch).
 terminal_test_unit(terminal_selection_matches).
 terminal_test_unit(terminal_input_selection).
 terminal_test_unit(terminal_report).
+terminal_test_unit(terminal_ellipsis).
 terminal_test_unit(terminal_resize).
 terminal_test_unit(terminal_control_keys).
 terminal_test_unit(terminal_function_keys).
@@ -6412,6 +6413,266 @@ test(link_feedback_can_be_turned_off,
     move(T, 2, 2),
     assertion(\+ term_report_shown(T)).
 
+%!  link_on_row(+T, +Row, +URL) is det.
+%
+%   Clear the screen and put a link to URL at column 0 of Row, with the
+%   caret back at the top.
+
+link_on_row(T, Row, URL) :-
+    out(T, '\e[3J\e[H\e[2J'),
+    forall(between(1, Row, _), out(T, '\r\n')),
+    out(T, ['\e]8;;', URL, '\e\\LINK-TEXT\e]8;;\e\\']),
+    out(T, '\e[H').
+
+:- end_tests(terminal_report).
+
+		 /*******************************
+		 *        SOFT ELLIPSES         *
+		 *******************************/
+
+%  write_term/2 may hide what exceeds a limit behind an ellipsis (see
+%  soft_max_depth(N)), which a click replaces by the hidden text.
+
+:- begin_tests(terminal_ellipsis,
+               [ condition(needs([program_output,mouse])),
+                 setup(setup_unit),
+                 cleanup(cleanup_unit)
+               ]).
+
+test(click_shows_the_hidden_text,
+     [ setup(test_begin(T)),
+       Before-After == '[1,2|…]'-'[1,2,3,4]'
+     ]) :-
+    ellipsis_on_row(T, 2, '[1,2', ',3,4', '|…', ']'),
+    row(T, 2, Before),
+    expand(T, 5, 2),
+    row(T, 2, After).
+test(plain_click_does_not_expand,
+     [ setup(test_begin(T)),
+       Row == '[1,2|…]'
+     ]) :-
+    ellipsis_on_row(T, 2, '[1,2', ',3,4', '|…', ']'),
+    click(T, 5, 2),
+    row(T, 2, Row).
+test(nested, [setup(test_begin(T)), Rows == ['f(a,…,…)','f(a,g(b),…)']]) :-
+    ellipsis_on_row(T, 2, 'f(', 'a,\u000Eg(\u000Eb\u001F…\u000F)\u001F…\u000F,\u000Ec\u001F…\u000F', '…', ')'),
+    expand(T, 2, 2),
+    row(T, 2, Row1),
+    expand(T, 4, 2),
+    expand(T, 6, 2),
+    row(T, 2, Row2),
+    Rows = [Row1,Row2].
+test(hidden_text_wraps, [setup(test_begin(T)), Text == Expected]) :-
+    term_cols(T, Cols),
+    Len is Cols*3+5,
+    letters(Len, Hidden),
+    ellipsis_on_row(T, 2, 'f(', Hidden, '…', ')'),
+    out(T, '\e[H\e[3B\rnext'),
+    expand(T, 2, 2),
+    atomic_list_concat(['f(', Hidden, ')'], Expected),
+    maplist(row(T), [2,3,4,5], Rows),
+    atomic_list_concat(Rows, Text),
+    row(T, 6, Next),
+    assertion(Next == next).
+test(wrapped_ellipsis, [setup(test_begin(T)), Text+Next == Expected+next]) :-
+    term_cols(T, Cols),
+    Len is Cols-1,
+    letters(Len, Prefix),
+    ellipsis_on_row(T, 2, Prefix, 'XYZ', '|…', ']'),
+    out(T, '\e[H\e[4B\rnext'),
+    row(T, 3, Cont),
+    assertion(Cont == '…]'),
+    expand(T, 0, 3),
+    atomic_list_concat([Prefix, 'XYZ]'], Expected),
+    maplist(row(T), [2,3], Rows),
+    atomic_list_concat(Rows, Text),
+    row(T, 4, Next).
+test(caret_follows, [setup(test_begin(T)), Col1-Row1 == 9-2]) :-
+    ellipsis(',3,4', '|…', E),
+    out(T, ['\e[3J\e[H\e[2J\r\n\r\n[1,2', E, ']']),
+    expand(T, 5, 2),
+    cursor(T, Col1, Row1),
+    out(T, '!'),
+    row(T, 2, Row),
+    assertion(Row == '[1,2,3,4]!').
+test(wide_characters, [setup(test_begin(T)), Row == 'a漢字é,b']) :-
+    ellipsis_on_row(T, 2, 'a', '漢字e\u0301', '…', ',b'),
+    expand(T, 1, 2),
+    row(T, 2, Row0),
+    atom_codes(Row0, Codes),
+    (   select(0'e, Codes, 0'é, Codes1), selectchk(0x301, Codes1, Codes2)
+    ->  atom_codes(Row, Codes2)
+    ;   Row = Row0
+    ).
+test(link_after_ellipsis, [setup(test_begin(T)), Text == Expected]) :-
+    click_to('open https://example.com/x', Expected),
+    ellipsis_on_row(T, 2, 'a', 'hidden', '…',
+                    '\e]8;;https://example.com/x\e\\LINK\e]8;;\e\\'),
+    expand(T, 1, 2),
+    move(T, 8, 2),
+    term_report_text(T, Text),
+    move(T, 40, 5).
+%  An ellipsis inside a link expands.  The text becomes part of the link.
+test(ellipsis_in_link,
+     [ setup(test_begin(T)),
+       cleanup(move(T, 40, 5)),
+       Row-Texts == 'g(a,b,…)!'-[Link,Link,Link,Hidden,Link]
+     ]) :-
+    click_to('open https://example.com/y', Link),
+    click_to('show the hidden text', Hidden),
+    ellipsis('a,b,\u000Ec\u001F…\u000F', '…', E),
+    out(T, ['\e[3J\e[H\e[2J\r\n\r\n',
+            '\e]8;;https://example.com/y\e\\g(', E, ')\e]8;;\e\\!\e[H']),
+    move(T, 2, 2),
+    term_report_text(T, Before),
+    assertion(Before == Hidden),
+    expand(T, 2, 2),
+    row(T, 2, Row),
+    findall(Text,
+            ( member(Col, [1,2,5,6,7]),
+              move(T, 40, 5),
+              move(T, Col, 2),
+              term_report_text(T, Text)
+            ), Texts).
+test(hover, [setup(test_begin(T)), Text == Expected]) :-
+    click_to('show the hidden text', Expected),
+    ellipsis_on_row(T, 2, 'a', 'hidden', '…', 'b'),
+    move(T, 1, 2),
+    term_report_text(T, Text),
+    move(T, 40, 5).
+test(unterminated_nesting, [setup(test_begin(T)), Row == 'axyb']) :-
+    ellipsis_on_row(T, 2, 'a', 'xy\u000Eoops', '…', 'b'),
+    expand(T, 1, 2),
+    row(T, 2, Row).
+test(too_long, [setup(test_begin(T)), Row == 'a…b']) :-
+    letters(1 000 010, Hidden),
+    ellipsis_on_row(T, 2, 'a', Hidden, '…', 'b'),
+    expand(T, 1, 2),
+    row(T, 2, Row).
+test(expand_after_resize,
+     [ setup(test_begin(T)),
+       cleanup(( term_resize(T, Cols, _), drive(0.2) )),
+       true
+     ]) :-
+    term_cols(T, Cols),
+    Len is Cols-3,
+    letters(Len, Prefix),
+    ellipsis(uvwxyz, '…', E),
+    out(T, ['\e[3J\e[H\e[2J', Prefix, E, ')\r\n\r\n']),
+    Narrow is Cols-10,
+    term_resize(T, Narrow, Got),
+    drive(0.2),
+    Col is Len mod Got,
+    Line is Len // Got,
+    expand(T, Col, Line),
+    term_contents(T, 0, @default, Text),
+    atomic_list_concat([Prefix, 'uvwxyz)'], Expected),
+    assertion(sub_atom(Text, _, _, _, Expected)).
+%  Erasing the label does not remove the link
+test(erased, [setup(test_begin(T)), Row == a]) :-
+    ellipsis_on_row(T, 2, 'a', 'hidden', '…', ''),
+    out(T, '\e[3;2H\e[K\e[H'),
+    expand(T, 1, 2),
+    row(T, 2, Row).
+test(partly_overwritten, [setup(test_begin(T)), Row == 'ax.b']) :-
+    ellipsis_on_row(T, 2, 'a', 'hidden', '...', 'b'),
+    out(T, '\e[3;2Hx\e[3;4H\e[P\e[H'),
+    expand(T, 2, 2),
+    row(T, 2, Row).
+%  If there is no room for the text and the screen, the view stays at
+%  the ellipsis rather than following the screen.
+test(view_stays_at_ellipsis, [setup(test_begin(T)), Top == 'f(abcde']) :-
+    term_rows(T, Rows),
+    term_cols(T, Cols),
+    Len is Rows*Cols*2,
+    letters(Len, Hidden),
+    ellipsis(Hidden, '…', E),
+    out(T, ['\e[3J\e[H\e[2J', 'f(', E, ')']),
+    N is Rows-1,
+    forall(between(1, N, I), out(T, ['\r\nline-', I])),
+    expand(T, 2, 0),
+    row(T, 0, Row),
+    sub_atom(Row, 0, 7, _, Top),
+    out(T, '\e[H\e[Jback').
+%  A hidden text that has more rows than we can scroll back
+test(full_scroll_back, [setup(test_begin(T)), cleanup(out(T, '\e[3J\e[H\e[2J'))]) :-
+    term_cols(T, Cols),
+    Len is min(900 000, Cols*9000),
+    letters(Len, Hidden),
+    ellipsis(Hidden, '…', E),
+    out(T, ['\e[3J\e[H\e[2J\r\nf(', E, 'END']),
+    expand(T, 2, 1),
+    term_length(T, Total),
+    From is Total-10,
+    term_contents(T, From, 10, Tail),
+    assertion(sub_atom(Tail, _, _, _, 'END')),
+    out(T, '\r\nalive'),
+    term_length(T, Total2),
+    From2 is Total2-6,
+    term_contents(T, From2, 6, Tail2),
+    assertion(sub_atom(Tail2, _, _, _, alive)).
+test(alternate_screen,
+     [ setup(test_begin(T)),
+       cleanup(out(T, '\e[?1049l')),
+       Row == 'a…b'
+     ]) :-
+    out(T, '\e[?1049h'),
+    ellipsis_on_row(T, 2, 'a', 'hidden', '…', 'b'),
+    expand(T, 1, 2),
+    row(T, 2, Row).
+%  All the way from the answer of the toplevel
+test(toplevel_answer,
+     [ setup(test_begin(T)) ]) :-
+    type(T, 'numlist(1,18,EllipsisL).\r'),
+    drive(1),
+    find_on_screen(T, '|…]', Col, Row),
+    assertion(\+ marker_on_screen(T, '16, 17, 18]')),
+    expand(T, Col, Row),
+    assertion(marker_on_screen(T, '16, 17, 18]')).
+
+%!  ellipsis(+Hidden, +Label, -Text)
+
+ellipsis(Hidden, Label, Text) :-
+    atomic_list_concat(['\e]8230;', Hidden, '\e\\', Label, '\e]8230;\e\\'],
+                       Text).
+
+ellipsis_on_row(T, Row, Before, Hidden, Label, After) :-
+    ellipsis(Hidden, Label, E),
+    out(T, '\e[3J\e[H\e[2J'),
+    forall(between(1, Row, _), out(T, '\r\n')),
+    out(T, [Before, E, After]),
+    out(T, '\e[H').
+
+expand(T, Col, Row) :-
+    follow_link_buttons(Buttons),
+    term_click_elsewhere(T),            % avoid a double click
+    click(T, Col, Row, Buttons).
+
+row(T, Row, Text) :-
+    term_row(T, Row, Text0),
+    normalize_right(Text0, Text).
+
+normalize_right(Text0, Text) :-
+    (   atom_concat(Text1, ' ', Text0)
+    ->  normalize_right(Text1, Text)
+    ;   Text = Text0
+    ).
+
+letters(Len, Atom) :-
+    numlist(1, Len, L),
+    maplist([I,C]>>(C is 0'a+(I-1) mod 26), L, Codes),
+    atom_codes(Atom, Codes).
+
+find_on_screen(T, Text, Col, Row) :-
+    term_rows(T, Rows),
+    Last is Rows-1,
+    between(0, Last, Row),
+    term_row(T, Row, Line),
+    sub_atom(Line, Col, _, _, Text),
+    !.
+
+:- end_tests(terminal_ellipsis).
+
 %!  click_to(+What, -Text) is det.
 %
 %   Text is what the report bar says for a link that does What.
@@ -6434,19 +6695,6 @@ link_test_file(Base, File) :-
     ;   Dir = '/tmp'
     ),
     directory_file_path(Dir, Base, File).
-
-%!  link_on_row(+T, +Row, +URL) is det.
-%
-%   Clear the screen and put a link to URL at column 0 of Row, with the
-%   caret back at the top.
-
-link_on_row(T, Row, URL) :-
-    out(T, '\e[3J\e[H\e[2J'),
-    forall(between(1, Row, _), out(T, '\r\n')),
-    out(T, ['\e]8;;', URL, '\e\\LINK-TEXT\e]8;;\e\\']),
-    out(T, '\e[H').
-
-:- end_tests(terminal_report).
 
 %!  follow_link_buttons(-Buttons) is det.
 %

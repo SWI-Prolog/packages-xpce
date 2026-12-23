@@ -42,6 +42,15 @@
 typedef uint32_t uchar_t;
 #endif
 
+/* An OSC string that may be longer than a URL while we receive it */
+typedef struct
+{ uchar_t      *data;			/* the text, so far.  0-terminated */
+  size_t	len;			/* characters in `data` */
+  size_t	size;			/* allocated for `data` */
+  bool		esc;			/* last char was ESC (of ST?) */
+  bool		discard;		/* too long or invalid */
+} osc_string;
+
 typedef struct rlc_data * rlc_console; /* they are the same; rename! */
 
 		 /*******************************
@@ -103,7 +112,7 @@ typedef struct href
 typedef struct
 { text_char     *text;			/* the storage */
   href          *links;			/* Hyperlinks */
-  unsigned short size;			/* #characters in line */
+  int		 size;			/* #characters in line */
   unsigned	 adjusted : 1;		/* line has been adjusted? */
   unsigned	 changed : 1;		/* line needs redraw */
   unsigned	 softreturn : 1;	/* wrapped line */
@@ -225,13 +234,9 @@ typedef struct rlc_data
   int		argv[ANSI_MAX_ARGC];	/* argument vector for ANSI */
   uchar_t		link[ANSI_MAX_LINK];	/* Max URL length */
   uchar_t      *link_url;		/* Open OSC 8 hyperlink or NULL */
-  struct				/* OSC 52 being received */
-  { char       *data;			/* <targets>;<base64>, so far */
-    size_t	len;			/* bytes in `data` */
-    size_t	size;			/* allocated for `data` */
-    bool	esc;			/* last char was ESC (of ST?) */
-    bool	discard;		/* too long or not ASCII */
-  } osc52;
+  osc_string	osc52;			/* OSC 52 being received */
+  uchar_t      *ellipsis;		/* Open soft ellipsis or NULL */
+  osc_string	hidden;			/* OSC 8230 being received */
   href	       *armed_href;		/* href the mouse is hovering, or NULL */
   bool		hover_valid;		/* hover_x,hover_y hold the pointer */
   int		hover_x;		/* last pointer position over the */

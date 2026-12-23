@@ -1523,6 +1523,9 @@ report_bar_link(_, _, _, _).
 %   desktop associates with it and this application may run code from
 %   the file.  See open_document_method/2.
 
+link_description(_, 'ellipsis:', Description, @off) :-   % see write_term/2
+    !,
+    click_to('show the hidden text', [], Description).
 link_description(PT, Link, Description, Alert) :-
     tty_link_action(PT, Link, Action),
     action_description(Action, Description, Alert).
@@ -1888,8 +1891,8 @@ thread_run_interactor(PT, Creator, PTY, Init, Goal, CWD, Title, History) :-
 
 %!  set_terminal_flags is det.
 %
-%   Tell library(ansi_term) that our terminal  handles colour and OSC 8
-%   hyperlinks.  Both flags are set  _globally_.   Using
+%   Tell Prolog that our terminal  handles   colour,  OSC  8 hyperlinks
+%   and ellipses that can be expanded.  The flags are set  _globally_.   Using
 %   set_prolog_flag/2  would  only  affect  the  calling  thread  once  a
 %   second thread has been created, while  other threads write to the
 %   same terminal.  Notably, goals  handed   to  in_pce_thread/1  run in
@@ -1897,6 +1900,8 @@ thread_run_interactor(PT, Creator, PTY, Init, Goal, CWD, Title, History) :-
 
 set_terminal_flags :-
     create_prolog_flag(hyperlink_term, true, [type(boolean)]),
+    create_prolog_flag(ellipsis_term,  true, [type(boolean)]),
+    '$update_debugger_write_options',
     create_prolog_flag(color_term,     true, [type(boolean)]).
 
 attach_terminal(PT, PTY, History) :-

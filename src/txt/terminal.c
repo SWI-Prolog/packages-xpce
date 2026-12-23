@@ -346,7 +346,10 @@ rlc_cluster_prev(const RlcTextLine tl, int pos)
 static void	assign_variant_fonts(TerminalImage ti, FontObj bold,
 				     FontObj italic, FontObj bold_italic);
 static void	rlc_destroy_buffer(RlcData b);
-static void	osc52_reset(RlcData b);
+static void	osc_string_reset(osc_string *os);
+static bool	osc_string_ends(const osc_string *os, int chr);
+static void	osc_string_add(osc_string *os, int chr, bool valid,
+			       size_t max);
 static bool	rlc_caret_xy(RlcData b, int *x, int *y);
 static void	blink_changed_caret(Graphical gr);
 static void	rlc_resize_pixel_units(RlcData b, int w, int h);
@@ -385,8 +388,9 @@ static void	rlc_update_selection_string(RlcData b);
 static bool	rlc_match_word(RlcData b);
 static void	reportSelectionTerminalImage(TerminalImage ti);
 static bool	rlc_alt_screen(RlcData b);
-static const uchar_t *rlc_clicked_link(RlcData b, int x, int y);
+static href    *rlc_clicked_link(RlcData b, int x, int y, int *line);
 static const uchar_t *rlc_over_link(RlcData b, int x, int y);
+static href    *rlc_cell_href(RlcTextLine tl, int cell);
 static href    *rlc_href_at(RlcData b, int x, int y, int *l, int *c);
 static status	refreshTerminalImage(TerminalImage ti);
 static status	promptMarkTerminalImage(TerminalImage ti, Name kind,
@@ -403,6 +407,16 @@ static void	rlc_free_links(RlcData b, href *links);
 static void	rlc_check_links(RlcTextLine tl);
 static void	rlc_link_cells(RlcData b, RlcTextLine tl, int start, int len);
 static void	rlc_link_end(RlcData b);
+static void	rlc_ellipsis_end(RlcData b);
+
+static inline bool
+rlc_in_link(RlcData b)			/* new cells are part of an href */
+{ return b->link_url || b->ellipsis;
+}
+
+static bool	href_is_ellipsis(const href *hr);
+static href    *rlc_href_continued(RlcData b, int *line, href *hr, int dir);
+static bool	rlc_expand_ellipsis(RlcData b, int line, href *hr);
 static bool	rlc_href_armed(RlcData b, int line, href *hr);
 static bool	rlc_copy(RlcData b, Name to);
 static void	rlc_request_redraw(RlcData b);
@@ -1227,7 +1241,8 @@ dragScrollTerminalImage(TerminalImage ti)
  *
  * If the target of the hovered link differs from the one last reported,
  * ->hover_message is told: @arg1 is the target or @nil, @arg2 the y of
- * the pointer or @nil.  The target rather than the href is compared:
+ * the pointer or @nil.  For a soft ellipsis, the target is `ellipsis:'.
+ * The target rather than the href is compared:
  * two links to the same place are one as far as the user is concerned,
  * and an href may be freed while the pointer is on it.
  */
@@ -1241,8 +1256,9 @@ rlc_update_hover(TerminalImage ti, bool *link_changed)
 
   if ( b->hover_valid )
   { fold = rlc_fold_at_gutter(ti, b->hover_x, b->hover_y);
-    if ( notNil(ti->link_message) )
-      hr = rlc_href_at(b, b->hover_x, b->hover_y, NULL, NULL);
+    hr = rlc_href_at(b, b->hover_x, b->hover_y, NULL, NULL);
+    if ( hr && isNil(ti->link_message) && !href_is_ellipsis(hr) )
+      hr = NULL;
   }
 
   assign(ti, armed_fold, fold ? ON : OFF);
@@ -1253,7 +1269,9 @@ rlc_update_hover(TerminalImage ti, bool *link_changed)
   }
 
   if ( notNil(ti->hover_message) && !isFreeingObj(ti) )
-  { Name target = hr ? TCHAR2Name(hr->link) : (Name)NIL;
+  { Name target = ( !hr ? (Name)NIL :
+		    href_is_ellipsis(hr) ? CtoName("ellipsis:") :
+					   TCHAR2Name(hr->link) );
 
     if ( target != ti->hover_link )
     { assign(ti, hover_link, target);
@@ -1383,12 +1401,14 @@ eventTerminalImage(TerminalImage ti, EventObj ev)
     get_xy_event(ev, ti, ON, &x, &y);
     if ( (fold=rlc_fold_at_gutter(ti, valInt(x), valInt(y))) )
       return send(fold, NAME_toggleFold, EAV);
-    static const uchar_t *lnk;
-    if ( (valInt(ev->buttons) & BUTTON_follow_link) &&
-	 (lnk=rlc_clicked_link(b, valInt(x), valInt(y))) &&
-	 notNil(ti->link_message) )
-    { Name href = TCHAR2Name(lnk);
-      clickedLinkTerminalImage(ti, href);
+    href *hr = NULL;
+    int line;
+    if ( (valInt(ev->buttons) & BUTTON_follow_link) )
+      hr = rlc_clicked_link(b, valInt(x), valInt(y), &line);
+    if ( hr && href_is_ellipsis(hr) )
+    { rlc_expand_ellipsis(b, line, hr);
+    } else if ( hr && notNil(ti->link_message) )
+    { clickedLinkTerminalImage(ti, TCHAR2Name(hr->link));
     } else
     { rlc_caret_to_selection_end(b, valInt(x), valInt(y));
       if ( rlc_has_selection(b) &&
@@ -2694,18 +2714,14 @@ getCellStyleTerminalImage(TerminalImage ti, Int column, Int row)
     answer(overlay[c]);
 
   int cell = rlc_vcol_to_cell(tl, c);	/* a hyperlink, then? */
-  if ( tl->text && cell < tl->size && tl->text[cell].flags.link )
-  { for(href *hr = tl->links; hr; hr = hr->next)
-    { if ( cell >= hr->start && cell <= hr->start + hr->length )
-      { Style ls = ( rlc_href_armed(b, line, hr) &&
-		     notNil(ti->link_armed_style) &&
-		     !isDefault(ti->link_armed_style)
-		     ? ti->link_armed_style : ti->link_style );
-	if ( notNil(ls) && !isDefault(ls) )
-	  answer(ls);
-	break;
-      }
-    }
+  href *hr = rlc_cell_href(tl, cell);
+  if ( hr )
+  { Style ls = ( rlc_href_armed(b, line, hr) &&
+		 notNil(ti->link_armed_style) &&
+		 !isDefault(ti->link_armed_style)
+		 ? ti->link_armed_style : ti->link_style );
+    if ( notNil(ls) && !isDefault(ls) )
+      answer(ls);
   }
 
   fail;
@@ -5495,19 +5511,16 @@ rlc_drop_selection(RlcData b)
   rlc_set_selection(b, 0, 0, 0, 0);
 }
 
-static const uchar_t *
-rlc_clicked_link(RlcData b, int x, int y)
-{ int l, c;
+/* The href that covers `cell'.  Erasing or overwriting cells leaves the
+ * href, so we must check the flag of the cell.
+ */
 
-  rlc_translate_mouse(b, x, y, &l, &c);
-  if ( b->sel_unit == SEL_CHAR &&
-       b->sel_org_line == l &&
-       b->sel_org_char == c )
-  { RlcTextLine tl = &b->lines[l];
-    for(href *hr=tl->links; hr; hr = hr->next)
-    { if ( c >= hr->start && c <= hr->start + hr->length )
-      { return hr->link;
-      }
+static href *
+rlc_cell_href(RlcTextLine tl, int cell)
+{ if ( tl->text && cell >= 0 && cell < tl->size && tl->text[cell].flags.link )
+  { for(href *hr=tl->links; hr; hr = hr->next)
+    { if ( cell >= hr->start && cell < hr->start + hr->length )
+	return hr;
     }
   }
 
@@ -5520,25 +5533,37 @@ rlc_clicked_link(RlcData b, int x, int y)
 static href *
 rlc_href_at(RlcData b, int x, int y, int *line_out, int *cell_out)
 { int l, c;
+  href *hr;
 
   rlc_translate_mouse(b, x, y, &l, &c);
-  RlcTextLine tl = &b->lines[l];
-  if ( c >= 0 && c < tl->size && tl->text[c].flags.link )
-  { for(href *hr=tl->links; hr; hr = hr->next)
-    { if ( c >= hr->start && c <= hr->start + hr->length )
-      { if ( line_out ) *line_out = l;
-	if ( cell_out ) *cell_out = c;
-	return hr;
-      }
-    }
+  if ( (hr=rlc_cell_href(&b->lines[l], c)) )
+  { if ( line_out ) *line_out = l;
+    if ( cell_out ) *cell_out = c;
   }
+
+  return hr;
+}
+
+/* As rlc_href_at(), provided the button went down at the same cell */
+
+static href *
+rlc_clicked_link(RlcData b, int x, int y, int *line)
+{ int c;
+  href *hr = rlc_href_at(b, x, y, line, &c);
+
+  if ( hr &&
+       b->sel_unit == SEL_CHAR &&
+       b->sel_org_line == *line &&
+       b->sel_org_char == c )
+    return hr;
+
   return NULL;
 }
 
 static const uchar_t *
 rlc_over_link(RlcData b, int x, int y)
 { href *hr = rlc_href_at(b, x, y, NULL, NULL);
-  return hr ? hr->link : NULL;
+  return hr && !href_is_ellipsis(hr) ? hr->link : NULL;
 }
 
 static bool				/* v >= f && v <= t */
@@ -7396,7 +7421,7 @@ rlc_paint_text(RlcData b,
   { for(href *hr = tl->links; hr; hr = hr->next)
     { if ( rlc_href_armed(b, (int)(tl - b->lines), hr) )
       { int f = hr->start - cell_from;
-	int e = f + hr->length + 1;	/* href->length is inclusive */
+	int e = f + hr->length;
 	if ( f < 0   ) f = 0;
 	if ( e > len ) e = len;
 	if ( e > f )
@@ -8094,7 +8119,10 @@ rlc_destroy_buffer(RlcData b)
 
   if ( b->link_url )
     rlc_free(b->link_url);
-  osc52_reset(b);
+  if ( b->ellipsis )
+    rlc_free(b->ellipsis);
+  osc_string_reset(&b->hidden);
+  osc_string_reset(&b->osc52);
   rlc_destroy_saved_screen(b);
   rlc_close_connection(b);
   palette_destroy(b);
@@ -8199,7 +8227,7 @@ update_links(RlcTextLine l1, RlcTextLine l2, int moved)
   for(href *hr = l1->links; hr; hr=next)
   { next = hr->next;
 
-    if ( hr->start > l1->size )	/* move completely */
+    if ( hr->start >= l1->size )	/* move completely */
     { move_href(hr, l1, l2);
       hr->start -= l1->size;
     } else if ( hr->start + hr->length > l1->size )
@@ -8499,56 +8527,87 @@ rlc_restore_block_anchors(RlcData b, rlc_textpos *saved, int n)
 }
 
 
+/* The positions in the text that must survive rewrapping: these and the
+ * ones of the blocks.
+ */
+
+#define TEXT_POSITIONS(b) \
+	{ { &(b)->caret_y,		   &(b)->caret_x }, \
+	  { &(b)->sel_org_line,		   &(b)->sel_org_char }, \
+	  { &(b)->sel_start_line,	   &(b)->sel_start_char }, \
+	  { &(b)->sel_end_line,		   &(b)->sel_end_char }, \
+	  { &(b)->isearch.origin_line,	   &(b)->isearch.origin_char }, \
+	  { &(b)->isearch.base_line,	   &(b)->isearch.base_char }, \
+	  { &(b)->isearch.held_start_line, &(b)->isearch.held_start_char }, \
+	  { &(b)->isearch.held_end_line,   &(b)->isearch.held_end_char } \
+	}
+#define N_TEXT_POSITIONS 8
+
+typedef struct
+{ int *line;
+  int *chr;
+} rlc_position_ref;
+
+typedef struct
+{ rlc_textpos  text[N_TEXT_POSITIONS];
+  rlc_textpos *blocks;			/* 4 per block */
+  int	       nblocks;
+} rlc_positions;
+
 static void
-rlc_resize(RlcData b, int w, int h)
-{ int i;
+rlc_save_positions(RlcData b, rlc_positions *p)
+{ const rlc_position_ref refs[N_TEXT_POSITIONS] = TEXT_POSITIONS(b);
 
-  if ( b->width == w && b->window_size == h )
-    return;				/* no real change */
-  rlc_attach_view(b);			/* the client redraws its screen */
+  for(int i=0; i<N_TEXT_POSITIONS; i++)
+    p->text[i] = rlc_save_textpos(b, *refs[i].line, *refs[i].chr);
+  p->blocks = rlc_save_block_anchors(b, &p->nblocks);
+}
 
-  DEBUG(NAME_term,
-	Cprintf("Resizing %dx%d --> %dx%d\n",
-		b->width, b->window_size, w, h));
+static void
+rlc_restore_positions(RlcData b, rlc_positions *p)
+{ const rlc_position_ref refs[N_TEXT_POSITIONS] = TEXT_POSITIONS(b);
 
-  /* An alternate screen is up over lines we are about to rewrap.  Give
-   * the normal screen back first, so that it is rewrapped with the rest
-   * of the buffer and the blocks that name it follow their text, and
-   * take it again at the new size below.  The saved copies cannot be
-   * rewrapped where they are; the application redraws what it had on the
-   * screen when it sees the SIGWINCH this sends it.
-   */
-  bool alt = rlc_alt_screen(b);
-  if ( alt )
-  { rlc_erase_display(b);
-    rlc_restore_screen(b);
+  for(int i=0; i<N_TEXT_POSITIONS; i++)
+    rlc_restore_textpos(b, p->text[i], refs[i].line, refs[i].chr);
+  rlc_restore_block_anchors(b, p->blocks, p->nblocks);
+}
+
+
+/* `del' cells at `at' were replaced by `ins' cells */
+
+static void
+rlc_move_textpos(rlc_textpos *pos, rlc_textpos at, int del, int ins)
+{ if ( pos->lines_back == at.lines_back && pos->offset > at.offset )
+  { if ( pos->offset >= at.offset+del )
+      pos->offset += ins-del;
+    else
+      pos->offset = at.offset;
   }
+}
 
-  rlc_textpos caret     = rlc_save_textpos(b, b->caret_y, b->caret_x);
-  rlc_textpos sel_org   = rlc_save_textpos(b, b->sel_org_line,
-					      b->sel_org_char);
-  rlc_textpos sel_start = rlc_save_textpos(b, b->sel_start_line,
-					      b->sel_start_char);
-  rlc_textpos sel_end   = rlc_save_textpos(b, b->sel_end_line,
-					      b->sel_end_char);
-  rlc_textpos isearch   = rlc_save_textpos(b, b->isearch.origin_line,
-					      b->isearch.origin_char);
-  rlc_textpos isbase    = rlc_save_textpos(b, b->isearch.base_line,
-					      b->isearch.base_char);
-  rlc_textpos isheld_s  = rlc_save_textpos(b, b->isearch.held_start_line,
-					      b->isearch.held_start_char);
-  rlc_textpos isheld_e  = rlc_save_textpos(b, b->isearch.held_end_line,
-					      b->isearch.held_end_char);
-  int nblocks;
-  rlc_textpos *blocks = rlc_save_block_anchors(b, &nblocks);
+static void
+rlc_move_positions(rlc_positions *p, rlc_textpos at, int del, int ins)
+{ for(int i=0; i<N_TEXT_POSITIONS; i++)
+    rlc_move_textpos(&p->text[i], at, del, ins);
+  if ( p->blocks )
+  { for(int i=0; i<p->nblocks*4; i++)
+      rlc_move_textpos(&p->blocks[i], at, del, ins);
+  }
+}
 
-  b->window_size = h;
-  b->width = w;
-  b->scroll_top = 0;			/* the region does not survive a */
-  b->scroll_bottom = h-1;		/* screen of a different size */
 
-  for(i = b->first; /*i != b->last*/; i = NextLine(b, i))
+/* Break and join the lines from `i' such that they fit the width of the
+ * terminal.  Does all lines if `all' is true and the logical line that
+ * starts at `i' otherwise.  Returns the last line processed.
+ */
+
+static int
+rlc_rewrap(RlcData b, int i, bool all)
+{ int w = b->width;
+
+  for(;; i = NextLine(b, i))
   { RlcTextLine tl = &b->lines[i];
+    bool more = tl->softreturn || tl->size > w;
 
     if ( tl->text && tl->adjusted == false )
       rlc_adjust_line(b, i);
@@ -8627,10 +8686,48 @@ rlc_resize(RlcData b, int w, int h)
       rlc_shift_lines_up(b, i);
     }
 
-    if ( i == b->last )
+    if ( i == b->last || (!all && !more) )
       break;
   }
 
+  return i;
+}
+
+
+static void
+rlc_resize(RlcData b, int w, int h)
+{ int i;
+
+  if ( b->width == w && b->window_size == h )
+    return;				/* no real change */
+  rlc_attach_view(b);			/* the client redraws its screen */
+
+  DEBUG(NAME_term,
+	Cprintf("Resizing %dx%d --> %dx%d\n",
+		b->width, b->window_size, w, h));
+
+  /* An alternate screen is up over lines we are about to rewrap.  Give
+   * the normal screen back first, so that it is rewrapped with the rest
+   * of the buffer and the blocks that name it follow their text, and
+   * take it again at the new size below.  The saved copies cannot be
+   * rewrapped where they are; the application redraws what it had on the
+   * screen when it sees the SIGWINCH this sends it.
+   */
+  bool alt = rlc_alt_screen(b);
+  if ( alt )
+  { rlc_erase_display(b);
+    rlc_restore_screen(b);
+  }
+
+  rlc_positions saved;
+  rlc_save_positions(b, &saved);
+
+  b->window_size = h;
+  b->width = w;
+  b->scroll_top = 0;			/* the region does not survive a */
+  b->scroll_bottom = h-1;		/* screen of a different size */
+
+  i = rlc_rewrap(b, b->first, true);
   for(i = NextLine(b, i); i != b->first; i = NextLine(b, i))
     rlc_free_line(b, i);
 
@@ -8641,19 +8738,7 @@ rlc_resize(RlcData b, int w, int h)
 
   /* Follow the text: the caret and the selection were indices into the
    * ring we just rebuilt. */
-  rlc_restore_textpos(b, caret,     &b->caret_y,       &b->caret_x);
-  rlc_restore_textpos(b, sel_org,   &b->sel_org_line,  &b->sel_org_char);
-  rlc_restore_textpos(b, sel_start, &b->sel_start_line,&b->sel_start_char);
-  rlc_restore_textpos(b, sel_end,   &b->sel_end_line,  &b->sel_end_char);
-  rlc_restore_textpos(b, isearch,   &b->isearch.origin_line,
-				    &b->isearch.origin_char);
-  rlc_restore_textpos(b, isbase,    &b->isearch.base_line,
-				    &b->isearch.base_char);
-  rlc_restore_textpos(b, isheld_s,  &b->isearch.held_start_line,
-				    &b->isearch.held_start_char);
-  rlc_restore_textpos(b, isheld_e,  &b->isearch.held_end_line,
-				    &b->isearch.held_end_char);
-  rlc_restore_block_anchors(b, blocks, nblocks);
+  rlc_restore_positions(b, &saved);
   b->window_start = rlc_last_window_start(b);	/* in rows: the folds are
 						   back on the lines */
 
@@ -9652,6 +9737,7 @@ rlc_scroll_down(RlcData b, int count)
 static void
 rlc_soft_reset(RlcData b)
 { rlc_link_end(b);
+  rlc_ellipsis_end(b);
   b->scroll_top       = 0;
   b->scroll_bottom    = b->window_size-1;
   b->sgr_flags        = TF_DEFAULT;
@@ -10099,7 +10185,7 @@ rlc_restore_cursor(RlcData b)
     b->G1        = G_ASCII;
     b->shift_in  = false;
   }
-  b->sgr_flags.link = !!b->link_url;	/* OSC 8 is not part of the cursor */
+  b->sgr_flags.link = rlc_in_link(b);	/* OSC 8 is not part of the cursor */
 }
 
 
@@ -10402,7 +10488,7 @@ static void
 rlc_sgr(RlcData b, int sgr)
 { if ( sgr == 0 )
   { b->sgr_flags = TF_DEFAULT;
-    b->sgr_flags.link = !!b->link_url;	/* OSC 8 is not an SGR attribute */
+    b->sgr_flags.link = rlc_in_link(b);	/* OSC 8 is not an SGR attribute */
   } else if ( sgr >= 30 && sgr <= 39 )
   { b->sgr_flags.fg = sgr == 39 ? PAL_DEFAULT : sgr-30;
   } else if ( sgr >= 40 && sgr <= 49 )
@@ -10572,7 +10658,7 @@ rlc_put(RlcData b, int chr)
     tc->flags.width = 0;
     if ( tl->size <= b->caret_x )
       tl->size = b->caret_x + 1;
-    if ( b->link_url )
+    if ( rlc_in_link(b) )
       rlc_link_cells(b, tl, b->caret_x, 1);
     tl->changed |= CHG_CHANGED;
     /* Advance the cell index (not the visual column) so the next char
@@ -10647,7 +10733,7 @@ rlc_put(RlcData b, int chr)
     if ( b->insert_mode )
       rlc_trim_past_margin(b, tl);
 
-    if ( b->link_url )
+    if ( rlc_in_link(b) )
       rlc_link_cells(b, tl, b->caret_x, dw == 2 ? 2 : 1);
 
     tl->changed |= CHG_CHANGED;
@@ -10825,7 +10911,7 @@ rlc_link_end(RlcData b)
   { rlc_free(b->link_url);
     b->link_url = NULL;
   }
-  b->sgr_flags.link = 0;
+  b->sgr_flags.link = rlc_in_link(b);
 }
 
 
@@ -10838,13 +10924,391 @@ rlc_link_end(RlcData b)
 static void
 rlc_link_cells(RlcData b, RlcTextLine tl, int start, int len)
 { href *hr = tl->links;
+  const uchar_t *link = b->ellipsis ? b->ellipsis : b->link_url;
 
   if ( hr && !hr->autolink && hr->start + hr->length == start &&
-       ucscmp(hr->link, b->link_url) == 0 )
+       ucscmp(hr->link, link) == 0 )
     hr->length += len;
   else
-    rlc_add_link(tl, b->link_url, start, len, false);
+    rlc_add_link(tl, link, start, len, false);
 }
+
+		 /*******************************
+		 *	  SOFT ELLIPSES		*
+		 *******************************/
+
+/* write_term/2 can hide the text for which it writes an ellipsis (see
+ * pl-write.c):
+ *
+ *   ESC ] 8230 ; <hidden> ESC \ <label> ESC ] 8230 ; ESC \
+ *
+ * We show the label.  Clicking it replaces it by the hidden text, which
+ * may contain ellipses itself, written as
+ *
+ *   SO <hidden> US <label> SI
+ *
+ * The cells of the label carry an href, so wrapping, hovering, etc. are
+ * the same as for hyperlinks.  To tell them apart, the `link' of such an
+ * href is
+ *
+ *   SO <url> US <hidden>
+ *
+ * where <url> is the hyperlink the ellipsis is part of, or empty.  The
+ * hidden text becomes part of this link.  A URL has no control
+ * characters.
+ */
+
+#define OSC_ELLIPSIS	8230		/* Unicode for the ellipsis */
+#define ELLIPSIS_OPEN	0x0e		/* SO */
+#define ELLIPSIS_LABEL	0x1f		/* US */
+#define ELLIPSIS_CLOSE	0x0f		/* SI */
+#define ELLIPSIS_MAX	1000000		/* max characters to hide */
+
+static bool
+href_is_ellipsis(const href *hr)
+{ return hr->link[0] == ELLIPSIS_OPEN;
+}
+
+
+static void
+rlc_ellipsis_end(RlcData b)
+{ if ( b->ellipsis )
+  { rlc_free(b->ellipsis);
+    b->ellipsis = NULL;
+  }
+  b->sgr_flags.link = rlc_in_link(b);
+}
+
+
+/* Create the `link' for an ellipsis from `len' characters of `hidden' */
+
+static uchar_t *
+ellipsis_link(const uchar_t *url, size_t ulen,
+	      const uchar_t *hidden, size_t len)
+{ uchar_t *link = rlc_malloc((ulen+len+3)*sizeof(*link));
+
+  if ( link )
+  { uchar_t *o = link;
+
+    *o++ = ELLIPSIS_OPEN;
+    if ( ulen )
+      memcpy(o, url, ulen*sizeof(*o));
+    o += ulen;
+    *o++ = ELLIPSIS_LABEL;
+    memcpy(o, hidden, len*sizeof(*o));
+    o[len] = 0;
+  }
+
+  return link;
+}
+
+
+/* Add `chr' to the hidden text being received.  True if it ended the
+ * text.  Empty text ends the label.  If we cannot hold the text, the
+ * label is written as normal text.
+ */
+
+static bool
+hidden_char(RlcData b, int chr)
+{ if ( osc_string_ends(&b->hidden, chr) )
+  { rlc_ellipsis_end(b);
+    if ( !b->hidden.discard && b->hidden.len > 0 )
+    { b->ellipsis = ellipsis_link(b->link_url,
+				  b->link_url ? ucslen(b->link_url) : 0,
+				  b->hidden.data, b->hidden.len);
+      b->sgr_flags.link = rlc_in_link(b);
+    }
+    osc_string_reset(&b->hidden);
+    return true;
+  }
+
+  osc_string_add(&b->hidden, chr, chr != 0, ELLIPSIS_MAX);
+
+  return false;
+}
+
+
+typedef struct
+{ text_char   *cells;
+  int	       size;
+  int	       allocated;
+  text_flags   flags;			/* flags for the new cells */
+  rlc_text_line line;			/* gets the links */
+} cell_buffer;
+
+static bool
+add_cell(cell_buffer *cb, uchar_t c, int width, bool link)
+{ if ( cb->size == cb->allocated )
+  { int size = cb->allocated ? cb->allocated*2 : 256;
+    text_char *cells = rlc_realloc(cb->cells, size*sizeof(*cells));
+
+    if ( !cells )
+      return false;
+    cb->cells     = cells;
+    cb->allocated = size;
+  }
+
+  text_char *tc = &cb->cells[cb->size++];
+  tc->code	  = c;
+  tc->flags	  = cb->flags;
+  tc->flags.width = width;
+  tc->flags.link  = link;
+
+  return true;
+}
+
+/* Add `len' characters as rlc_put() does */
+
+static bool
+add_cells(cell_buffer *cb, const uchar_t *s, size_t len, bool link)
+{ for(size_t i=0; i<len; i++)
+  { uchar_t c = s[i] < ' ' || s[i] == DEL ? ' ' : s[i];
+    int dw = terminal_char_cells(c);
+
+    if ( dw == 0 && cb->size == 0 )	/* orphan: no base to attach to */
+      continue;
+    if ( !add_cell(cb, c, dw, link) ||
+	 (dw == 2 && !add_cell(cb, 0, 0, link)) )
+      return false;
+  }
+
+  return true;
+}
+
+
+/* Turn hidden text into cells and links for the ellipses inside it.
+ * The other cells are part of the link `url' (`ulen' characters).
+ */
+
+static bool
+hidden_to_cells(cell_buffer *cb, const uchar_t *s,
+		const uchar_t *url, size_t ulen)
+{ while( *s )
+  { const uchar_t *e = s;
+    int here = cb->size;
+
+    while( *e && *e != ELLIPSIS_OPEN )
+      e++;
+    if ( !add_cells(cb, s, e-s, ulen > 0) )
+      return false;
+    if ( ulen > 0 && cb->size > here )
+    { uchar_t *link = rlc_malloc((ulen+1)*sizeof(*link));
+
+      if ( !link )
+	return false;
+      memcpy(link, url, ulen*sizeof(*link));
+      link[ulen] = 0;
+      rlc_add_link(&cb->line, link, here, cb->size-here, false);
+      rlc_free(link);
+    }
+    if ( !*e )
+      break;
+
+    const uchar_t *label = NULL;	/* at 'SO hidden US label SI' */
+    int nested = 0;
+
+    for(s = ++e; *e; e++)
+    { if ( *e == ELLIPSIS_OPEN )
+      { nested++;
+      } else if ( *e == ELLIPSIS_LABEL && nested == 0 )
+      { label = e+1;
+      } else if ( *e == ELLIPSIS_CLOSE && nested-- == 0 )
+      { break;
+      }
+    }
+    if ( !*e || !label )		/* malformed */
+      return true;
+
+    size_t len = label-1-s;
+    uchar_t *link = ellipsis_link(url, ulen, s, len);
+    int start = cb->size;
+
+    if ( !link )
+      return false;
+    bool rc = add_cells(cb, label, e-label, true);
+    if ( rc )
+      rlc_add_link(&cb->line, link, start, cb->size-start, false);
+    rlc_free(link);
+    if ( !rc )
+      return false;
+    s = e+1;
+  }
+
+  return true;
+}
+
+
+/* True if the cells of `hr' are still there.  Erasing or overwriting
+ * cells does not remove the href.
+ */
+
+static bool
+href_is_intact(RlcTextLine tl, const href *hr)
+{ if ( hr->start < 0 || hr->start + hr->length > tl->size )
+    return false;
+  for(int i=0; i<hr->length; i++)
+  { if ( !tl->text[hr->start+i].flags.link )
+      return false;
+  }
+
+  return true;
+}
+
+
+/* Replace `del' cells of `tl' at `start' by those of `cb' */
+
+static bool
+rlc_splice_cells(RlcTextLine tl, int start, int del, cell_buffer *cb)
+{ int ins  = cb ? cb->size : 0;
+  int size = tl->size - del + ins;
+  text_char *text = rlc_malloc((size ? size : 1)*sizeof(*text));
+
+  if ( !text )
+    return false;
+  memcpy(text, tl->text, start*sizeof(*text));
+  if ( ins )
+    memcpy(&text[start], cb->cells, ins*sizeof(*text));
+  memcpy(&text[start+ins], &tl->text[start+del],
+	 (tl->size-start-del)*sizeof(*text));
+  rlc_free(tl->text);
+  tl->text     = text;
+  tl->size     = size;
+  tl->adjusted = true;
+  tl->changed |= CHG_CHANGED;
+
+  for(href *hr = tl->links; hr; hr = hr->next)
+  { if ( hr->start >= start+del )
+      hr->start += ins-del;
+  }
+  if ( cb )
+  { while( cb->line.links )
+    { href *hr = cb->line.links;
+
+      hr->start += start;
+      move_href(hr, &cb->line, tl);
+    }
+  }
+
+  return true;
+}
+
+
+/* Join hrefs of the same hyperlink that touch each other */
+
+static void
+rlc_join_links(RlcData b, RlcTextLine tl)
+{ for(href *hr = tl->links; hr; hr = hr->next)
+  { href *next;
+
+    if ( hr->autolink || href_is_ellipsis(hr) )
+      continue;
+    for(href *h2 = tl->links; h2; h2 = next)
+    { next = h2->next;
+
+      if ( h2 != hr && !h2->autolink &&
+	   h2->start == hr->start + hr->length &&
+	   ucscmp(h2->link, hr->link) == 0 )
+      { hr->length += h2->length;
+	retarget_armed(b, h2, hr);
+	unlink_href(tl, h2);
+	rlc_free_link(b, h2);
+	next = tl->links;		/* may touch another one */
+      }
+    }
+  }
+}
+
+
+/* Replace the ellipsis `hr' on `line' by the text it hides.  The text
+ * grows downwards from the ellipsis, so if there is no room for this and
+ * the screen of the client, the view stays where it is and thus gets
+ * detached from the screen.
+ */
+
+static bool
+rlc_expand_ellipsis(RlcData b, int line, href *hr)
+{ cell_buffer cb = {0};
+  rlc_positions saved;
+  href *h;
+
+  if ( rlc_alt_screen(b) )		/* the application owns the screen */
+    return false;
+
+  while( (h=rlc_href_continued(b, &line, hr, -1)) )
+    hr = h;
+  int l = line;
+  for(h = hr; h; h = rlc_href_continued(b, &l, h, 1))
+  { if ( !href_is_intact(&b->lines[l], h) )
+      return false;
+  }
+
+  cb.flags = b->lines[line].text[hr->start].flags;
+  const uchar_t *url = hr->link+1;
+  size_t ulen = 0;
+  while( url[ulen] != ELLIPSIS_LABEL )
+    ulen++;
+  if ( !hidden_to_cells(&cb, &url[ulen+1], url, ulen) )
+  { rlc_free_links(b, cb.line.links);
+    rlc_free(cb.cells);
+    return false;
+  }
+
+  int head = rlc_logical_start(b, line);
+  int tail = line;
+  while( tail != b->last && b->lines[tail].softreturn )
+    tail = NextLine(b, tail);
+  rlc_autolink_strip(b, head, tail);	/* found again when painted */
+
+  rlc_textpos at     = rlc_save_textpos(b, line, hr->start);
+  rlc_textpos view   = rlc_save_textpos(b, b->window_start, 0);
+  rlc_textpos screen = rlc_save_textpos(b, b->detached ? b->screen_start
+						       : b->window_start, 0);
+  l = line;
+  int del = 0;
+
+  rlc_save_positions(b, &saved);
+  for(h=hr; h; )			/* first drop what it wrapped to */
+  { int hl = l;
+    href *next = rlc_href_continued(b, &l, h, 1);
+    int start = h->start;
+    int len = h->length;
+    RlcTextLine tl = &b->lines[hl];
+
+    del += len;
+    unlink_href(tl, h);
+    rlc_free_link(b, h);
+    rlc_splice_cells(tl, start, len, hl == line ? &cb : NULL);
+    rlc_join_links(b, tl);
+    h = next;
+  }
+
+  rlc_move_positions(&saved, at, del, cb.size);
+  rlc_move_textpos(&view,   at, del, cb.size);
+  rlc_move_textpos(&screen, at, del, cb.size);
+  rlc_rewrap(b, line, false);
+  rlc_restore_positions(b, &saved);
+
+  int l0, chr;
+  bool detached = b->detached;
+  rlc_restore_textpos(b, at, &line, &chr);
+  rlc_restore_textpos(b, view, &l0, &chr);
+  rlc_restore_textpos(b, screen, &b->window_start, &chr);
+  if ( rlc_view_count(b, b->window_start, b->last) > b->window_size )
+    b->window_start = rlc_last_window_start(b);
+  b->detached = false;
+  if ( detached ||
+       rlc_view_pos(b, line) < rlc_view_pos(b, b->window_start) )
+    rlc_set_view(b, l0);
+
+  rlc_free(cb.cells);
+  b->changed |= CHG_CARET|CHG_CLEAR|CHG_CHANGED;
+  rlc_check_assertions(b);
+  rlc_request_redraw(b);
+  rlc_update_scrollbar(b);
+
+  return true;
+}
+
 
 /* A link that wraps has an href on each line it covers.  Find the href
  * on the line before (dir < 0) or after (dir > 0) `*line` that continues
@@ -11754,10 +12218,49 @@ promptMarkTerminalImage(TerminalImage ti, Name kind, BoolObj continuation)
  */
 
 static void
-osc52_reset(RlcData b)
-{ if ( b->osc52.data )
-    rlc_free(b->osc52.data);
-  memset(&b->osc52, 0, sizeof(b->osc52));
+osc_string_reset(osc_string *os)
+{ if ( os->data )
+    rlc_free(os->data);
+  memset(os, 0, sizeof(*os));
+}
+
+/* True if `chr' completes BEL or ST (ESC \), which end an OSC string */
+
+static bool
+osc_string_ends(const osc_string *os, int chr)
+{ return chr == '\a' || (chr == '\\' && os->esc);
+}
+
+/* Add `chr'.  Discard the entire string if it is not `valid' or there are
+ * more than `max' characters.
+ */
+
+static void
+osc_string_add(osc_string *os, int chr, bool valid, size_t max)
+{ if ( os->esc )			/* ESC that did not start ST */
+    os->discard = true;
+  os->esc = (chr == ESC);
+  if ( os->esc || os->discard )
+    return;
+
+  if ( !valid || os->len >= max )
+  { os->discard = true;
+    return;
+  }
+
+  if ( os->len+1 >= os->size )
+  { size_t size = os->size ? os->size*2 : 256;
+    uchar_t *data = rlc_realloc(os->data, size*sizeof(*data));
+
+    if ( !data )
+    { os->discard = true;
+      return;
+    }
+    os->data = data;
+    os->size = size;
+  }
+  os->data[os->len++] = chr;
+  os->data[os->len] = 0;
 }
 
 static int
@@ -11868,36 +12371,21 @@ osc52_command(RlcData b, const char *data, size_t len)
 
 static bool
 osc52_char(RlcData b, int chr)
-{ if ( chr == '\a' || (chr == '\\' && b->osc52.esc) )
-  { if ( !b->osc52.discard && b->osc52.data )
-      osc52_command(b, b->osc52.data, b->osc52.len);
-    osc52_reset(b);
+{ osc_string *os = &b->osc52;
+
+  if ( osc_string_ends(os, chr) )
+  { if ( !os->discard && os->data )
+    { char *data = (char*)os->data;	/* ASCII, so we can do this in place */
+
+      for(size_t i=0; i<os->len; i++)
+	data[i] = (char)os->data[i];
+      osc52_command(b, data, os->len);
+    }
+    osc_string_reset(os);
     return true;
   }
-
-  if ( b->osc52.esc )			/* ESC that did not start ST */
-    b->osc52.discard = true;
-  b->osc52.esc = (chr == ESC);
-  if ( b->osc52.esc || b->osc52.discard )
-    return false;
-
-  if ( chr > 0x7e || chr < 0x20 || b->osc52.len >= OSC52_MAX )
-  { b->osc52.discard = true;		/* base64 and targets are ASCII */
-    return false;
-  }
-
-  if ( b->osc52.len+1 >= b->osc52.size )
-  { size_t size = b->osc52.size ? b->osc52.size*2 : 256;
-    char *data = rlc_realloc(b->osc52.data, size);
-
-    if ( !data )
-    { b->osc52.discard = true;
-      return false;
-    }
-    b->osc52.data = data;
-    b->osc52.size = size;
-  }
-  b->osc52.data[b->osc52.len++] = (char)chr;
+					/* base64 and targets are ASCII */
+  osc_string_add(os, chr, chr >= 0x20 && chr <= 0x7e, OSC52_MAX);
 
   return false;
 }
@@ -12179,6 +12667,11 @@ rlc_putansi(RlcData b, int chr)
     case CMD_OSCTEXT:
       if ( b->argv[0] == 52 )		/* may be far longer than a URL */
       { if ( osc52_char(b, chr) )
+	  b->cmdstat = CMD_INITIAL;
+	break;
+      }
+      if ( b->argv[0] == OSC_ELLIPSIS )	/* idem */
+      { if ( hidden_char(b, chr) )
 	  b->cmdstat = CMD_INITIAL;
 	break;
       }

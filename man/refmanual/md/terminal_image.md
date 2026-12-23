@@ -489,6 +489,26 @@ keystrokes and hovered hyperlinks.
     while the terminal has no cell metrics yet.
 
 
+## Ellipses that can be expanded {#class-terminal_image-ellipsis}
+
+A client may write an ellipsis that hides text.  Clicking it with the
+modifier that follows a link replaces the ellipsis by the hidden text and
+wraps the line again.  The sequence is
+
+    ESC ] 8230 ; <hidden> ESC \ <label> ESC ] 8230 ; ESC \
+
+where `<label>` is the text shown, e.g., `...`.  An ellipsis inside
+`<hidden>` is written as `SO <hidden> US <label> SI`, using the control
+characters 14, 31 and 15.  The hidden text can not have line breaks or
+escape sequences.
+
+The ellipsis is displayed as a link and `<-hover_message` is told about
+the target `ellipsis:`.  `<-link_message` is not called.  If the ellipsis
+is inside a hyperlink, the hidden text becomes part of that link.  Ellipses can not
+be expanded while an application uses the alternate screen.  In Prolog,
+the options `soft_max_depth(Depth)` and `soft_max_text(Length)` of
+write_term/2 use this if the Prolog flag `ellipsis_term` is `true`.
+
 ## Automatic links {#class-terminal_image-autolinks}
 
 Besides the hyperlinks a client marks using OSC 8, `->auto_link` makes
