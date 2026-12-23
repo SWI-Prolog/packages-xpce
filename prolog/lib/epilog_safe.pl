@@ -35,7 +35,7 @@
 :- module(epilog_safe,
           [ code_issues/2               % +Code, -Issues
           ]).
-:- use_module(library(sandbox), [safe_goal/1]).
+:- use_module(library(sandbox), [safe_goal/2]).
 :- use_module(library(modules), [in_temporary_module/3]).
 :- use_module(library(lists), [append/3, member/2, reverse/2]).
 :- use_module(library(apply), [maplist/3]).
@@ -296,7 +296,7 @@ pis_list_issues([]) --> [].
 pis_list_issues([H|T]) --> pis_issues(H), pis_list_issues(T).
 
 goal_issues(Goal, M, Prefix) -->
-    { catch(safe_goal(M:Goal), error(F,C), true) },
+    { catch(safe_goal(M:Goal, [module(M)]), error(F,C), true) },
     (   { var(F) }
     ->  []
     ;   [ Msg ],
@@ -321,7 +321,7 @@ defined_predicates(M, Heads) :-
 
 foldl_issues([], _, []).
 foldl_issues([Head|T], M, Issues) :-
-    catch(safe_goal(M:Head), error(F,C), true),
+    catch(safe_goal(M:Head, [module(M)]), error(F,C), true),
     (   var(F)
     ->  Issues = Issues1
     ;   error_text(error(F,C), Text),
