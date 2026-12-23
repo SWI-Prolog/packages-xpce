@@ -586,7 +586,7 @@ accelerator_label(KB, Cmd:'name|code', Accell:name) :<-
 %       also after a prefix that is a plain key (`Ctrl-X 4 f`).
 
 key_label(_KB, Key:name, Label:name) :<-
-    "Human readable label for Key, e.g. Ctrl-X Ctrl-S"::
+    "Human readable label for Key, e.g. Ctrl-X Ctrl-S or Ctrl-Click"::
     key_sequence(Key, Keys),
     maplist(single_key_label, Keys, Labels),
     atomic_list_concat(Labels, ' ', Label).
@@ -758,6 +758,7 @@ key_name('<cancel>',       'Cancel').
 key_name('<cut>',          'Cut').
 key_name('<copy>',         'Copy').
 key_name('<paste>',        'Paste').
+key_name('<click>',        'Click').    % mouse click, for `\\C-<click>`
 
 %       Keys characterName() writes as a bare uppercase name.
 

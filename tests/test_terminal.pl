@@ -6280,8 +6280,9 @@ test(report_bar_can_be_turned_off,
 test(hovering_a_link_shows_where_it_leads,
      [ condition(needs([mouse])),
        setup(test_begin(T)),
-       Shown-Hidden == 'Open https://example.com/target'-true
+       Shown-Hidden == Expected-true
      ]) :-
+    click_to('open https://example.com/target', Expected),
     link_on_row(T, 2, 'https://example.com/target'),
     move(T, 2, 2),
     term_report_text(T, Shown),
@@ -6295,10 +6296,10 @@ test(link_bar_follows_output,
      [ condition(needs([mouse])),
        setup(test_begin(T)),
        cleanup(move(T, 40, 5)),
-       [First, Second, Gone] == ['Open https://example.com/first',
-                                 'Open https://example.com/second',
-                                 gone]
+       [First, Second, Gone] == [Expected1, Expected2, gone]
      ]) :-
+    click_to('open https://example.com/first', Expected1),
+    click_to('open https://example.com/second', Expected2),
     link_on_row(T, 2, 'https://example.com/first'),
     move(T, 2, 2),
     term_report_text(T, First),
@@ -6363,10 +6364,12 @@ test(hovering_file_link_says_what_a_click_does,
     uri_file_name(PNGURL, PNG),
     uri_file_name(JARURL, JAR),
     atom_concat(PLURL, '#12', PLURL12),
-    format(atom(EditLine), 'Edit ~w:12', [PL]),
-    format(atom(Edit),     'Edit ~w',    [PL]),
-    format(atom(OpenPNG),  'Open ~w',    [PNG]),
-    format(atom(OpenJAR),  'Open ~w',    [JAR]),
+    format(atom(EditLine0), 'edit ~w:12', [PL]),
+    format(atom(Edit0),     'edit ~w',    [PL]),
+    format(atom(OpenPNG0),  'open ~w',    [PNG]),
+    format(atom(OpenJAR0),  'open ~w',    [JAR]),
+    maplist(click_to, [EditLine0,Edit0,OpenPNG0,OpenJAR0],
+            [EditLine,Edit,OpenPNG,OpenJAR]),
     Expected = [ EditLine-false, Edit-false, OpenPNG-false, OpenJAR-true ],
     findall(Text-Alert,
             ( member(URL, [PLURL12, PLURL, PNGURL, JARURL]),
@@ -6386,12 +6389,12 @@ test(hooked_link_says_what_the_hook_does,
                retractall(test_terminal:hook_link_clicked(_))
              )),
        cleanup(move(T, 40, 5)),
-       Shown-Before-After == "Run the test hook"-[]-['test-hook:x']
+       Shown-Before-After == Expected-[]-['test-hook:x']
      ]) :-
+    click_to('run the test hook', Expected),
     link_on_row(T, 2, 'test-hook:x'),
     move(T, 2, 2),
-    term_report_text(T, Text),
-    atom_string(Text, Shown),
+    term_report_text(T, Shown),
     findall(L, test_terminal:hook_link_clicked(L), Before),
     follow_link_buttons(Buttons),
     click(T, 2, 2, Buttons),
@@ -6408,6 +6411,17 @@ test(link_feedback_can_be_turned_off,
     link_on_row(T, 2, 'https://example.com/off'),
     move(T, 2, 2),
     assertion(\+ term_report_shown(T)).
+
+%!  click_to(+What, -Text) is det.
+%
+%   Text is what the report bar says for a link that does What.
+
+click_to(What, Text) :-
+    (   current_prolog_flag(apple, true)
+    ->  Click = '⌘Click'
+    ;   Click = 'Ctrl-Click'
+    ),
+    atomic_list_concat([Click, ' to ', What], Text).
 
 %!  link_test_file(+Base, -File) is det.
 %
@@ -6454,7 +6468,7 @@ follow_link_buttons(Buttons) :-
 :- dynamic hook_link_clicked/1.
 :- multifile epilog:tty_link_hook/5.
 
-epilog:tty_link_hook(_Terminal, Link, "Run the test hook",
+epilog:tty_link_hook(_Terminal, Link, "run the test hook",
                      test_terminal:assertz(hook_link_clicked(Link)),
                      _Options) :-
     sub_atom(Link, 0, _, _, 'test-hook:').

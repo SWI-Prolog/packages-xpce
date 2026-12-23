@@ -1517,7 +1517,8 @@ report_bar_link(_, _, _, _).
 
 %!  link_description(+Terminal, +Link, -Description, -Alert) is det.
 %
-%   What the report bar says about Link: what a click does and where.
+%   What the report bar says about Link: how to follow it, what that does
+%   and where it leads, e.g., "Ctrl-Click to edit /home/me/x.pl:12".
 %   Alert is @on if the click hands a file to the application the
 %   desktop associates with it and this application may run code from
 %   the file.  See open_document_method/2.
@@ -1526,20 +1527,39 @@ link_description(PT, Link, Description, Alert) :-
     tty_link_action(PT, Link, Action),
     action_description(Action, Description, Alert).
 
-action_description(hook(Label, _Goal), Label, @off).
+action_description(hook(Label, _Goal), Description, @off) :-
+    click_to('~w', [Label], Description).
 action_description(edit(Location), Description, @off) :-
     location_text(Location, Where),
-    format(string(Description), 'Edit ~w', [Where]).
+    click_to('edit ~w', [Where], Description).
 action_description(open(File, Method), Description, Alert) :-
     method_verb(Method, Verb, Alert),
-    format(string(Description), '~w ~w', [Verb, File]).
+    click_to('~w ~w', [Verb, File], Description).
 action_description(browse(URL), Description, @off) :-
-    format(string(Description), 'Open ~w', [URL]).
+    click_to('open ~w', [URL], Description).
 action_description(none(Link), Description, @off) :-
     format(string(Description), 'Not opened: ~w', [Link]).
 
-method_verb(view,        'Open', @off).
-method_verb(application, 'Open', @on).
+method_verb(view,        open, @off).
+method_verb(application, open, @on).
+
+%!  click_to(+Format, +Args, -Description) is det.
+%
+%   Describe following a link.  This is a click using a modifier: see
+%   `BUTTON_follow_link` in terminal.c.
+
+click_to(Format, Args, Description) :-
+    follow_link_key(Key),
+    get(@pce, convert, terminal_image, key_binding, KB),
+    get(KB, key_label, Key, Click),
+    format(string(What), Format, Args),
+    format(string(Description), '~w to ~w', [Click, What]).
+
+:- if(current_prolog_flag(apple, true)).
+follow_link_key('\\s-<click>').
+:- else.
+follow_link_key('\\C-<click>').
+:- endif.
 
 location_text(file(File), File) :- !.
 location_text(File:Line:Column, Text) :-
@@ -1946,8 +1966,9 @@ editline:el_wcwidth(Code, Columns) :-
 %   Multifile hook to handle an OSC8 embedded hyperlink in Terminal, an
 %   instance of the class `prolog_terminal`.  Link is an atom.  If the
 %   hook takes Link, it binds Label to a text that says what a click
-%   does, such as "Help on format/2", and Goal to what a click runs,
+%   does, such as "get help on format/2", and Goal to what a click runs,
 %   as call(Goal) in module `epilog`, so it is normally qualified.
+%   Label completes the phrase "Ctrl-Click to ...".
 %
 %   Options is a list for future extensions; currently it is always
 %   `[]`.  Options may ask the hook for more, e.g., icon(-Icon) for an
