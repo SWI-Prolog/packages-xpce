@@ -204,6 +204,8 @@ missing_(Dir, [Dir|T]) :-
 
 :- dynamic
     pce:pce_thread/1.
+:- volatile
+    pce:pce_thread/1.                  % re-initialise in a saved state
 
 init_pce :-
     pce:pce_thread(_),
