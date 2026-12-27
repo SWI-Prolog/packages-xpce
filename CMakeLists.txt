@@ -261,6 +261,10 @@ install_src(pkg_xpce_defaults
 install_src(pkg_xpce_rc
 	    FILES swipl/swipl-rc
 	    DESTINATION ${SWIPL_INSTALL_PREFIX}/xpce/prolog)
+# Add to the demo programs of the core system
+install_src(pkg_xpce_core_demo
+	    FILES demo/hello_gui.pl
+	    DESTINATION ${SWIPL_INSTALL_PREFIX}/demo)
 
 set(XPCE_LINK_RC swipl swipl-win ${EPILOG_APP})
 list(REMOVE_DUPLICATES XPCE_LINK_RC)
