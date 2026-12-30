@@ -102,6 +102,11 @@ unlinkDisplay(DisplayObj d)
    displays after a display is added and when the last frame leaves a
    removed display.  Moving the last frame may re-enter this method and
    free d, hence the code reference.
+
+   A frame that is not yet created is normally not in d->frames, but it
+   does refer to d, so we cannot simply free d.  Instead, we
+   disconnect it and leave freeing to the reference count.  Such a frame
+   moves to a live display when it is created.
 */
 
 static status
@@ -114,7 +119,12 @@ removedDisplay(DisplayObj d)
   { addCodeReference(d);
     ws_rehome_frames_display(d, live);
     if ( !isFreedObj(d) && emptyChain(d->frames) )
-      freeObject(d);
+    { deleteDisplayManager(d->display_manager, d);
+      ws_close_display(d);
+    }
+    if ( !isFreedObj(d) )		/* before dropping our reference */
+    { freeableObj(d);
+    }
     delCodeReference(d);
   }
 

@@ -55,6 +55,50 @@ test_display_removed :-
 single_display :-
     get(@display_manager?members, size, 1).
 
+% A frame that is not yet created refers to its display, but is not in
+% <-frames of the display.  Removing the display freed it, after which
+% freeing or opening the frame crashed.
+
+uncreated_frame_on_removed_display(F) :-
+    new(D, display(fake, area(0,0,800,600))),
+    new(F, frame(display_removed, toplevel, D)),
+    send(F, append, new(_, window)),
+    send(D, removed).
+
+test(free_uncreated, [ condition(single_display),
+                       Members == 1
+                     ]) :-
+    uncreated_frame_on_removed_display(F),
+    get(@display_manager?members, size, Members),
+    send(F, free).
+test(open_uncreated, [ condition(single_display),
+                       FD == Current
+                     ]) :-
+    get(@display_manager, current, Current),
+    uncreated_frame_on_removed_display(F),
+    send(F, open),
+    get(F, display, FD),
+    send(F, destroy).
+
+% ->display adds the frame to <-frames of the display.  Creating it added
+% it again, leaving a freed frame in <-frames after ->destroy.
+test(display_uncreated, [ condition(single_display),
+                          Added == 1, Left == 0
+                        ]) :-
+    get(@display_manager, current, D),
+    get(D?frames, size, Size0),
+    new(D2, display(fake, area(0,0,800,600))),
+    new(F, frame(display_removed, toplevel, D2)),
+    send(F, append, new(_, window)),
+    send(F, display, D),
+    send(F, open),
+    get(D?frames, size, Size1),
+    send(F, destroy),
+    get(D?frames, size, Size2),
+    send(D2, removed),
+    Added is Size1-Size0,
+    Left is Size2-Size0.
+
 test(park_last, [ condition(single_display),
                   Removed == @on, Current == D, FD == D, Members == 1
                 ]) :-
