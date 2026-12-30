@@ -64,6 +64,7 @@ static status	informTransientsFramev(FrameObj fr, Name selector,
 static status	cursorFrame(FrameObj fr, CursorObj cursor);
 static status   statusFrame(FrameObj fr, Name stat);
 static status	uncreateFrame(FrameObj fr);
+static void	ensureLiveDisplayFrame(FrameObj fr);
 
 #define isOpenFrameStatus(s) ((s) == NAME_window || (s) == NAME_fullScreen)
 
@@ -179,11 +180,16 @@ displayFrame(FrameObj fr, DisplayObj d)
 { if ( fr->display != d )
   { DisplayObj odsp = fr->display;
 
+    addCodeReference(odsp);		/* we may be the last to refer to it */
     appendChain(d->frames, fr);
     assign(fr, display, d);
     deleteChain(odsp->frames, fr);
     if ( emptyChain(odsp->frames) && isOn(odsp->removed) )
       send(odsp, NAME_removed, EAV);
+    if ( !isFreedObj(odsp) )
+    { freeableObj(odsp);
+    }
+    delCodeReference(odsp);
   }
 
   succeed;
@@ -321,6 +327,7 @@ openFrame(FrameObj fr, Point pos, DisplayObj dsp, BoolObj grab)
 
   if ( isDefault(pos) && isOpenFrameStatus(fr->status) )
     succeed;
+  ensureLiveDisplayFrame(fr);		/* before computing the position */
   if ( notDefault(pos) )
     assign(fr, placed, ON);
 
@@ -442,6 +449,21 @@ createdFrame(FrameObj fr)
 }
 
 
+/* The display of a frame that is not yet created may have been removed.
+   See removedDisplay().
+*/
+
+static void
+ensureLiveDisplayFrame(FrameObj fr)
+{ if ( !createdFrame(fr) && isOn(fr->display->removed) )
+  { DisplayObj d = CurrentDisplay(NIL);
+
+    if ( d )
+      assign(fr, display, d);
+  }
+}
+
+
 static status
 createFrame(FrameObj fr)
 { Cell cell;
@@ -449,8 +471,10 @@ createFrame(FrameObj fr)
   if ( createdFrame(fr) )
     succeed;
 
+  ensureLiveDisplayFrame(fr);
   obtainClassVariablesObject(fr);
-  appendChain(fr->display->frames, fr);
+  if ( !memberChain(fr->display->frames, fr) ) /* ->display may have added it */
+    appendChain(fr->display->frames, fr);
 
   TRY(send(fr, NAME_fit, EAV));
 
