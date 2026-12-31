@@ -433,8 +433,8 @@ test(a_window_of_its_own_is_learned_like_anything_else, Rule == window) :-
 
 test(and_is_not_read_as_a_poor_fit, Rule == window) :-
     right(Right),                       % navigator beside a terminal
-    record_arrangement(Right, 600),
-    record_arrangement(pane_frame([], [tab([], prolog_navigator)]), 600),
+    record_arrangement(Right, 600),     % not equal: the clock may not tick
+    record_arrangement(pane_frame([], [tab([], prolog_navigator)]), 660),
     pane_placement(prolog_navigator, [terminal], Rule),
     forget_arrangements.
 
