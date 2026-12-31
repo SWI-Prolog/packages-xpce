@@ -67,7 +67,7 @@ Run with:
 :- use_module(library(pce_emacs)).
 
 test_prolog_mode :-
-    run_tests([ clause_navigation ]).
+    run_tests([ clause_navigation, colour ]).
 
                  /*******************************
                  *            HELPERS           *
@@ -140,3 +140,31 @@ test(fill_paragraph_indents_the_clause_it_is_in, true(After == Before)) :-
     contents(M, After).
 
 :- end_tests(clause_navigation).
+
+:- begin_tests(colour).
+
+%   A buffer that has no file, such as a listing, was never coloured.
+
+test(no_file, true(Names == [bar,baz,foo,qux])) :-
+    clauses(Text),
+    mode(Text, M),
+    send(M, colourise_buffer),
+    get(M, text_buffer, TB),
+    findall(Name, named_fragment(TB, Name), Names0),
+    sort(Names0, Names).
+
+named_fragment(TB, Name) :-
+    get(TB, first_fragment, F0),
+    next_fragment(F0, F),
+    (   send(F, instance_of, emacs_goal_fragment)
+    ;   send(F, instance_of, emacs_head_fragment)
+    ),
+    get(F, name, Name).
+
+next_fragment(F, F).
+next_fragment(F0, F) :-
+    get(F0, next, F1),
+    F1 \== @nil,
+    next_fragment(F1, F).
+
+:- end_tests(colour).
