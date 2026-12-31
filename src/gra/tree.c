@@ -93,17 +93,30 @@ initialiseTree(Tree t, Node node)
 }
 
 
+/* Remove the nodes and all graphicals.  We must delete the nodes as well.
+   If not, they have invalid images and computing the layout crashes.
+*/
+
+static status
+clearTree(Tree t, Name how)
+{ if ( notNil(t->root) )
+  { setFlag(t, F_FREEING);		/* HACK! */
+    freeObject(t->root);
+    clearFlag(t, F_FREEING);
+    assign(t, root, NIL);
+    assign(t, displayRoot, NIL);
+  }
+  clearDevice((Device)t, how);
+
+  return requestComputeTree(t);
+}
+
+
 static status
 rootTree(Tree t, Node root, BoolObj relink)
 { if ( isNil(root) )
   { if ( notNil(t->root) )
-    { setFlag(t, F_FREEING);		/* HACK! */
-      freeObject(t->root);
-      clearFlag(t, F_FREEING);
-      assign(t, root, NIL);
-      assign(t, displayRoot, NIL);
-     clearDevice((Device)t, NAME_erase);
-    }
+      clearTree(t, NAME_erase);
   } else
   { if ( notNil(t->root) )
     { if ( relink == ON )
@@ -711,6 +724,8 @@ static senddecl send_tree[] =
      NAME_iterate, "Run code on all nodes (demand acceptance)"),
   SM(NAME_forSome, 1, "code", forSomeTree,
      NAME_iterate, "Run code on all nodes"),
+  SM(NAME_clear, 1, "[{destroy,free,erase}]", clearTree,
+     NAME_nodes, "Delete all nodes and graphicals"),
   SM(NAME_root, 2, T_root, rootTree,
      NAME_nodes, "Set root node"),
   SM(NAME_unzoom, 0, NULL, unzoomTree,
