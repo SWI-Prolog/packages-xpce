@@ -128,21 +128,32 @@ ask(View, Message) :-
     send(View, Message),
     wait_until(get(View, mode, wait_user)).
 
+%   wait_until(:Goal) is semidet.
+%
+%   Handle events until Goal is true.  Fails after 60 seconds, but not
+%   before 100 rounds.  The first test loads the GUI.  On a busy machine
+%   handling one event may take longer than any reasonable time limit, after
+%   which the other thread still needs time to reply.
+
 :- meta_predicate wait_until(0).
 
 wait_until(Goal) :-
     get_time(Now),
-    Deadline is Now+10,
-    wait_until(Goal, Deadline).
+    Deadline is Now+60,
+    wait_until(Goal, Deadline, 100).
 
-wait_until(Goal, _) :-
+wait_until(Goal, _, _) :-
     call(Goal),
     !.
-wait_until(Goal, Deadline) :-
-    get_time(Now),
-    Now < Deadline,
+wait_until(Goal, Deadline, Rounds) :-
+    (   Rounds > 0
+    ->  true
+    ;   get_time(Now),
+        Now < Deadline
+    ),
     pce_principal:pce_dispatch(-1, 0.02),
-    wait_until(Goal, Deadline).
+    Rounds1 is Rounds-1,
+    wait_until(Goal, Deadline, Rounds1).
 
 current(View, Path) :-
     get(View, member, stack, Tree),
