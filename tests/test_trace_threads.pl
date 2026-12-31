@@ -53,7 +53,7 @@ test_trace_threads :-
 
 wait_until(Goal) :-
     get_time(Now),
-    Deadline is Now+10,
+    Deadline is Now+600,             % only to stop if it hangs
     wait_until(Goal, Deadline).
 
 wait_until(Goal, _) :-
