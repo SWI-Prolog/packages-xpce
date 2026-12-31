@@ -309,6 +309,173 @@ more([C1,C2], Last, View) :-
     length(L2, C2),
     last(L2, Last).
 
+%   Filtering.  Typing `1.1` here means the text, not a regex.
+
+test(filter, [ Trees == [ [top,'1','1.1','1.1.1','1.1.1.1'],
+                          ['1.1.1.1']
+                        ]-[top,'1','2']-top ]) :-
+    browse(isort([4,1,2,3], _), filter(Trees), _).
+
+filter([All,Bold]-Restored-Current, View) :-
+    type_filter(View, "isort([], "),
+    paths(View, All),
+    bold_paths(View, Bold),
+    current(View, Current),
+    type_filter(View, ""),
+    paths(View, Restored).
+
+%   Clearing the filter shows the goal we went to while it was active.
+
+test(filter_move, [ P1-Path-P2 ==
+                    [top,'1','1.1']-'1.1'-[top,'1','1.1','1.1.1','1.1.2','1.2','2'] ]) :-
+    browse(isort([4,1,2,3], _), filter_move(P1, Path, P2), _).
+
+filter_move(P1, Path, P2, View) :-
+    type_filter(View, "isort([2, 3]"),
+    paths(View, P1),
+    ask(View, request(move(path('1.1')))),
+    type_filter(View, ""),
+    current(View, Path),
+    paths(View, P2).
+
+test(filter_below, [ P1-P2 == [top,'2','2.1','2.1.1']-[top,'1','2','2.1','2.1.1'] ]) :-
+    browse(win(1), filter_below(P1, P2), _).
+
+%   The children of a tabled goal are only found after opening it.
+
+filter_below(P1, P2, View) :-
+    ask(View, request(move(path('2')))),
+    ask(View, down),
+    current(View, Below),
+    paths(View, _),
+    get(View, member, stack, Tree),
+    send(Tree, filter_below, Below),
+    type_filter(View, "move(2"),
+    paths(View, P1),
+    send(Tree, filter_below, top),
+    wait_filter(View),
+    type_filter(View, "move("),
+    paths(View, P2).
+
+test(filter_none, [ P == [top] ]) :-
+    browse(isort([4,1,2,3], _), filter_none(P), _).
+
+filter_none(P, View) :-
+    type_filter(View, "nomatch"),
+    paths(View, P).
+
+%   Typing while the thread is busy applies the last text.
+
+test(filter_busy, [ P == [top,'2'] ]) :-
+    browse(isort([4,1,2,3], _), filter_busy(P), _).
+
+filter_busy(P, View) :-
+    get(View, member, stack, Tree),
+    send(View, request, move(path('1'))),
+    send(Tree, filter, "ins"),
+    send(Tree, filter, "insert(4"),
+    wait_filter(View),
+    paths(View, P).
+
+%   The filter must keep the keyboard while the goals are updated.
+
+test(filter_focus, [ Focus == prolog_recording_filter ]) :-
+    browse(isort([4,1,2,3], _), filter_focus(Focus), _).
+
+filter_focus(Focus, View) :-
+    send(View, filter),
+    send(View, input_focus, @off),
+    send(View, input_focus, @on),
+    type_filter(View, "ins"),
+    get(View?current, class_name, Focus).
+
+%   Keys that are used for the buttons, here `j` for ->down, must not run
+%   the button while typing in the filter.
+
+test(filter_keys, [ Paths == [top, '1'] ]) :-
+    browse(isort([4,1,2,3], _), filter_keys(Paths), _).
+
+filter_keys([P1,P2], View) :-
+    send(View, filter),
+    ignore(send(View, source_typed, 0'j)),
+    wait_until(get(View, mode, wait_user)),
+    current(View, P1),
+    get(View, window, prolog_recording_filter, D),
+    send(D, stop),
+    send(View, source_typed, 0'j),
+    wait_until(get(View, mode, wait_user)),
+    current(View, P2).
+
+type_filter(View, Text) :-
+    get(View, window, prolog_recording_filter, D),
+    get(D, member, filter, Item),
+    send(Item, selection, Text),
+    send(Item, apply_filter),
+    wait_filter(View).
+
+wait_filter(View) :-
+    get(View, member, stack, Tree),
+    wait_until(( get(View, mode, wait_user),
+                 get(Tree, wanted, Filter),
+                 get(Tree, applied, Filter)
+               )).
+
+%   Paths of the nodes in the tree, depth first.
+
+paths(View, Paths) :-
+    get(View, member, stack, Tree),
+    get(Tree, node, top, Root),
+    phrase(node_paths(Root), Paths).
+
+node_paths(Node) -->
+    { get(Node, identifier, Id),
+      chain_list(Node?sons, Sons)
+    },
+    [Id],
+    foldl(node_paths, Sons).
+
+bold_paths(View, Bold) :-
+    paths(View, Paths),
+    get(View, member, stack, Tree),
+    include(is_bold(Tree), Paths, Bold).
+
+is_bold(Tree, Path) :-
+    get(Tree, node, Path, Node),
+    get(Node?image?graphicals?tail, font, Font),
+    get(Font, style, bold).
+
+%   The residual program of an undefined goal.
+
+test(residual, [ Text == 'win(1) :- tnot(win(2)). win(2) :- tnot(win(1)).' ]) :-
+    browse(win(1), residual(Text), _).
+
+residual(Text, View) :-
+    assertion(get(View, undefined, @on)),
+    send(View, residual),
+    get(View, member, stack, Tree),
+    assertion(send(Tree, undefined, top)),
+    wait_until(term_window(TV)),
+    get(TV?text_buffer?contents, value, Text0),
+    split_string(Text0, "\t\n ", "", Parts0),
+    exclude(==(""), Parts0, Parts),
+    atomic_list_concat(Parts, ' ', Text1),
+    unqualified(Text1, Text),
+    send(TV, destroy).
+
+term_window(TV) :-
+    prolog_term_view:term_viewer(TV).
+
+test(not_residual) :-
+    browse(num(1), not_residual, _).
+
+not_residual(View) :-
+    assertion(get(View, undefined, @off)),
+    get(View, member, buttons, Buttons),
+    get(Buttons, button, residual, Button),
+    assertion(get(Button, active, @off)),
+    ignore(send(View, residual)),
+    assertion(\+ term_window(_)).
+
 test(abort) :-
     thread_create(gddebug(num(_)), Thread),
     view(View),

@@ -270,6 +270,7 @@ list(APPEND XPCE_DATA_prolog_lib_trace_icons
      port_except.svg retry.svg finish.svg leap.svg port_exit.svg
      skip.svg trace.svg
      table_exit.svg table_fail.svg table_except.svg table_undefined.svg
+     port_undefined.svg residual.svg
 
      butterfly.svg stack_down.svg list.svg nostopspy.svg stack.svg details.svg
      nospy.svg spy.svg stack_up.svg

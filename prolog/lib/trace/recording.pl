@@ -40,16 +40,19 @@
 :- use_module(library(pce)).
 :- use_module(library(debug)).
 :- use_module(library(pce_toc)).
+:- use_module(library(pce_filter_item)).
+:- use_module(viewterm).
 :- use_module(trace).
 :- use_module(gui).
 :- use_module(util).
-:- autoload(library(lists), [member/2, nth1/3]).
+:- autoload(library(lists), [last/2, member/2, nth1/3]).
 :- autoload(library(prolog_ddebug_session),
-            [ dd_session/3, dd_current/2, dd_move/3, dd_describe/3
+            [ dd_session/3, dd_current/2, dd_move/3, dd_describe/3,
+              dd_filter/4, dd_path/2, dd_text_matches/2
             ]).
 :- autoload(library(prolog_diagnose),
             [ dd_kind/2, dd_goal/2, dd_clause/2, dd_location/2,
-              dd_call_site/3, dd_bindings/2, dd_property/2
+              dd_call_site/3, dd_bindings/2, dd_residual_program/2
             ]).
 :- autoload(library(terms), [term_size/2]).
 
@@ -71,6 +74,10 @@ are identified by their path, see dd_path/2.  Requests are
     See dd_move/3
   - more(Path)
     Go to Path and show more children
+  - filter(Text, Scope)
+    Find the goals below the node Scope that match Text.  If Text is "",
+    find what is needed to show the current node in the entire tree.  Does
+    not change the current node.
   - next
     Quit and ask for the next answer
   - quit
@@ -116,15 +123,68 @@ default_limit(100).
 serve(State, View, Action) :-
     b_setval(prolog_recording, State),
     description(State, View, Description),
-    update_view(View, Description),
+    update_view(View, show_goal(Description)),
+    serve_request(State, View, Action).
+
+serve_request(State, View, Action) :-
     next_request(View, Request),
     debug(recording, 'Request: ~p', [Request]),
     (   last_request(Request)
     ->  Action = Request,
         done(Action, View)
+    ;   Request = filter(Text, Scope)
+    ->  handle_filter(Text, Scope, State, View),
+        serve_request(State, View, Action)
     ;   handle(Request, State, State1),
         serve(State1, View, Action)
     ).
+
+handle_filter(Text, Scope, State, View) :-
+    (   catch(interruptible(filter(Text, Scope, State, Result)), Ex, true)
+    ->  (   var(Ex)
+        ->  update_view(View, show_filter(Result))
+        ;   Ex = unwind(_)
+        ->  throw(Ex)
+        ;   failed_message(Ex, Message),
+            update_view(View, report(warning, '%s', Message))
+        )
+    ;   update_view(View, report(warning, 'There is no such goal'))
+    ).
+
+%   filter(+Text, +Scope, +State, -Result)
+%
+%   Result is the result of dd_filter/4, extended  with the keys `text` and
+%   `scope` or, if Text is "", a dict with only  the keys `text`, `scope` and
+%   `callers`.  The latter is a list of dicts with keys `path` and
+%   `children` for the current goal and its callers, the top first.
+
+filter("", Scope, State, Result) =>
+    callers(State.session, State.limit, [], Callers),
+    Result = #{text:"", scope:Scope, callers:Callers}.
+filter(Text, Scope, State, Result) =>
+    dd_move(path(Scope), State.session, Session),
+    dd_filter(text(Text), Session, Result0, [max_depth(6)]),
+    Result = Result0.put(#{text:Text, scope:Scope}).
+
+callers(Session, Limit, Callers0, Callers) :-
+    dd_path(Session, Path),
+    children_limit(Callers0, Limit, Max),
+    dd_describe(Session, Description, [ max_children(Max), max_depth(6) ]),
+    Callers1 = [Description.put(#{path:Path, message:""})|Callers0],
+    (   Path \== top,
+        dd_move(up, Session, Up)
+    ->  callers(Up, Limit, Callers1, Callers)
+    ;   Callers = Callers1
+    ).
+
+%   Make sure to include the child that leads to the current goal.
+
+children_limit([Below|_], Limit, Max) :-
+    path_step(Below.path, Step),
+    integer(Step),
+    !,
+    Max is max(Limit, Step).
+children_limit(_, Limit, Limit).
 
 last_request(quit).
 last_request(next).
@@ -239,9 +299,9 @@ destroy_view(View) :-
 
 %   The user may have closed the window while we were working.
 
-update_view(View, Description) :-
+update_view(View, Message) :-
     (   object(View)
-    ->  ignore(send_tracer(View, show_goal(Description)))
+    ->  ignore(send_tracer(View, Message))
     ;   true
     ).
 
@@ -383,6 +443,17 @@ argument_value(I, Value) :-
     !,
     Value = Value0.
 
+%!  residual_program(+Path, -Clauses) is semidet.
+%
+%   Clauses is the residual program for the node Path.  Runs in the thread
+%   that is being debugged, as argument_value/2.
+
+residual_program(Path, Clauses) :-
+    b_getval(prolog_recording, State),
+    dd_move(path(Path), State.session, Session),
+    dd_current(Session, Node),
+    dd_residual_program(Node, Clauses).
+
 value_index([_:I0], I) => I = I0.
 value_index(_:I0, I)   => I = I0.
 
@@ -402,9 +473,12 @@ class_variable(pane_icon, name*, 'ide/tools/debugger.svg',
 
 variable(request,      prolog, get, "Last request of the user").
 variable(can_ask_next, bool := @off, get, "We can ask for the next answer").
+variable(undefined,    bool := @off, get, "Current goal is undefined").
 
 initialise(F, Level:int, Thread:'int|name') :->
     send_super(F, initialise, recording, Level, Thread),
+    get(F, member, stack, Tree),
+    send(F, append_window, new(prolog_recording_filter), Tree, above),
     asserta(recording_view(Thread, Level, F)).
 
 unlink(F) :->
@@ -440,6 +514,53 @@ menu_bar_key(_F, Key:name) :<-
     Key = recording.
 
 :- pce_group(request).
+
+prepare_action(F) :->
+    "Prepare for reading an action"::
+    (   get(F, request, Request),
+        browse_request(Request)
+    ->  send(F?display, busy_cursor, @nil),
+        send(F, mode, wait_user)
+    ;   send_super(F, prepare_action)
+    ),
+    in_pce_thread(late_filter(F)).     % if the user typed while we were busy
+
+filtering(F) :->
+    "True if the user is typing in the filter"::
+    get(F, window, prolog_recording_filter, D),
+    get(F, current, D).
+
+%   Keys are first posted to the window below the mouse.  This window may
+%   not use them for the buttons if the user is typing in the filter.
+
+source_typed(F, Typed:'event|event_id') :->
+    "Use the keys of the buttons, unless the user types a filter"::
+    \+ send(F, filtering),
+    send_super(F, source_typed, Typed).
+
+input_focus(F, Focus:bool) :->
+    "Give the keyboard to the source, unless the user types a filter"::
+    (   Focus == @on,
+        send(F, filtering)
+    ->  send_class(F, tool_pane, input_focus(Focus))
+    ;   send_super(F, input_focus, Focus)
+    ).
+
+%   True if the user is looking at the window while asking for Request.  In
+%   this case we do not ->open the window again because this moves the
+%   focus, closing the popup of the goals.
+
+browse_request(move(_)).
+browse_request(more(_)).
+browse_request(filter(_,_)).
+
+%   The user may close the window before we get here.
+
+late_filter(F) :-
+    (   object(F)
+    ->  ignore(send(F, apply_filter))
+    ;   true
+    ).
 
 request(F, Request:prolog) :->
     "Ask the thread that recorded the goal to do something"::
@@ -506,6 +627,52 @@ interrupt(F) :->
     get(F, thread, Thread),
     thread_signal(Thread, prolog_recording:interrupt).
 
+filter(F) :->
+    "Type a filter for the goals"::
+    get(F, window, prolog_recording_filter, D),
+    send(D, start).
+
+apply_filter(F) :->
+    "Ask to find goals if what the user wants to see changed"::
+    get(F, member, stack, Tree),
+    (   get(F, mode, wait_user),
+        \+ get(Tree, current, @nil),
+        get(Tree, wanted, Wanted),
+        \+ get(Tree, applied, Wanted)
+    ->  send(Tree, slot, applied, Wanted),
+        Wanted = filter(Text, Scope),
+        send(F, request, filter(Text, Scope))
+    ;   true
+    ).
+
+residual(F, Path:[name]) :->
+    "Show the residual program for an undefined goal"::
+    get(F, member, stack, Tree),
+    (   Path == @default
+    ->  get(Tree, current, ThePath)
+    ;   ThePath = Path
+    ),
+    (   \+ get(F, mode, wait_user)
+    ->  send(F, report, warning, 'Busy')
+    ;   catch(in_debug_thread(F, residual_program(ThePath, Clauses)),
+              Ex, true)
+    ->  (   var(Ex)
+        ->  get(Tree, goal_text, ThePath, Goal),
+            format(string(Comment), 'Residual program for ~w', [Goal]),
+            new(Source, prolog_residual_program(Clauses)),
+            get(Source, value, Term),
+            view_term(Term,
+                      [ label('Residual program'),
+                        comment(Comment),
+                        source_object(Source),
+                        expose(true)
+                      ])
+        ;   message_to_string(Ex, Message),
+            send(F, report, warning, '%s', Message)
+        )
+    ;   send(F, report, warning, 'This goal is not undefined')
+    ).
+
 refresh_bindings(F) :->
     "Update after changing how values are shown"::
     get(F, member, stack, Tree),
@@ -527,11 +694,34 @@ show_goal(F, Description:prolog) :->
     send(Tree, show_goal, Description),
     show_variables(Description, F),
     show_source(Description.source, F),
+    (   goal_result(Description, undefined)
+    ->  send(F, slot, undefined, @on)
+    ;   get_dict(undefined_count, Description, _)
+    ->  send(F, slot, undefined, @on)
+    ;   send(F, slot, undefined, @off)
+    ),
     (   Description.next == true
     ->  send(F, slot, can_ask_next, @on)
     ;   send(F, slot, can_ask_next, @off)
     ),
     show_status(Description, F).
+
+show_filter(F, Result:prolog) :->
+    "Show the goals found by filter/4"::
+    get(F, member, stack, Tree),
+    send(Tree, show_filter, Result),
+    (   get_dict(count, Result, Count)
+    ->  get(Tree, matches, Matches),
+        Shown = Result.shown,
+        (   Shown < Count
+        ->  send(F, report, status, '%d matching goals (first %d shown)',
+                 Count, Shown)
+        ;   Matches == 1
+        ->  send(F, report, status, '1 matching goal')
+        ;   send(F, report, status, '%d matching goals', Matches)
+        )
+    ;   send(F, report, status, '')
+    ).
 
 show_variables(Description, F) :-
     get(F, member, bindings, B),
@@ -597,6 +787,10 @@ recording_button(+interrupt,   [0'i],                'interrupt.svg',
 recording_button(gap,          -,                    -, -).
 recording_button(+details,     [0'v],                'details.svg',
                  'Show value of the selected variable').
+recording_button(+residual,    [0'r],                'residual.svg',
+                 'Show residual program of undefined goal').
+recording_button(+filter,      [0'/],                'tool/graph-filter.svg',
+                 'Filter the goals').
 recording_button(+terminal,    [0'B],                'terminal.svg',
                  'Open new terminal').
 recording_button(gap,          -,                    -, -).
@@ -628,13 +822,17 @@ running(D, Running:bool) :->
            ( get(D, button, Name, Button),
              send(Button, active, NotRunning)
            )),
-    get(D, button, next_answer, NextAnswer),
-    (   NotRunning == @on,
-        get(D, container, prolog_recording_view, View),
-        get(View, can_ask_next, @on)
-    ->  send(NextAnswer, active, @on)
-    ;   send(NextAnswer, active, @off)
-    ),
+    forall(member(Name-Test, [ next_answer-can_ask_next,
+                               residual-undefined
+                             ]),
+           ( get(D, button, Name, Button),
+             (   NotRunning == @on,
+                 get(D, container, prolog_recording_view, View),
+                 get(View, Test, @on)
+             ->  send(Button, active, @on)
+             ;   send(Button, active, @off)
+             )
+           )),
     get(D, button, interrupt, Interrupt),
     send(Interrupt, active, Running).
 
@@ -648,12 +846,22 @@ running(D, Running:bool) :->
 /* The nodes are identified by their path.  Children are created if the
 user goes to a node.  Closing a node hides them, so opening it again does
 not need the recorded data.
+
+The goals we know about are in seen_goal/5.  If there is a filter, the tree
+shows only the goals that match and their callers.  These are the goals that
+are found by the debugged thread and those from seen_goal/5.  We need both:
+the children of a tabled goal are not recorded, but only found if the user
+goes to this goal.  If the filter is removed we create the tree again.
 */
+
+:- dynamic
+    seen_goal/5,                        % Tree, Parent, Step, Path, Dict
+    complete/3.                         % Tree, Path, HiddenCount
 
 resource(goal_true,      image, image('port_exit.svg')).
 resource(goal_failed,    image, image('port_fail.svg')).
 resource(goal_raised,    image, image('port_except.svg')).
-resource(goal_undefined, image, image('undefined.svg')).
+resource(goal_undefined, image, image('port_undefined.svg')).
 
 resource(table_true,      image, image('table_exit.svg')).
 resource(table_failed,    image, image('table_fail.svg')).
@@ -664,19 +872,37 @@ resource(table_undefined, image, image('table_undefined.svg')).
                    "Tree of recorded goals").
 
 variable(current, name*, get, "Path of the current goal").
+variable(text,    prolog, get, "Text to filter on").
+variable(scope,   name := top, get, "Only filter goals below this path").
+variable(applied, prolog, get, "Last filter we asked for").
+variable(expand,  name*, get, "User asked to see the children of this").
+variable(matches, int := 0, get, "Number of matching goals").
 
 initialise(T) :->
     send_super(T, initialise),
     send(T, name, stack),
+    send(T, slot, text, ""),
+    send(T, slot, applied, filter("", top)),
     get(@pce, convert, normal, font, Font),
     get(Font, ex, Ex),
     send(T, size, size(60*Ex, 100)),
     send(T, hor_stretch, 100).
 
+unlink(T) :->
+    forget(T),
+    send_super(T, unlink).
+
 clear(T) :->
     "Remove all goals"::
+    forget(T),
     send(T, slot, current, @nil),
+    send(T, slot, applied, filter("", top)),
+    send(T, scope, top),
     send_super(T, clear).
+
+forget(T) :-
+    retractall(seen_goal(T, _, _, _, _)),
+    retractall(complete(T, _, _)).
 
 event(T, Ev:event) :->
     "Use the keys of the buttons"::
@@ -686,6 +912,148 @@ event(T, Ev:event) :->
     ->  true
     ;   send_super(T, event, Ev)
     ).
+
+:- pce_group(popup).
+
+popup(T, Id:name, Popup:popup) :<-
+    "Actions on a goal"::
+    \+ more_node(_, Id),
+    get(T, container, prolog_recording_view, View),
+    new(Popup, popup),
+    send_list(Popup, append,
+              [ menu_item(residual_program,
+                          message(View, residual, Id),
+                          condition := message(T, undefined, Id)),
+                menu_item(copy_goal,
+                          message(View, copy_goal), @default, @on),
+                menu_item(filter_below_this_goal,
+                          message(T, filter_below, Id)),
+                menu_item(filter_all_goals,
+                          message(T, filter_below, top),
+                          condition := T?scope \== top)
+              ]).
+
+undefined(T, Id:name) :->
+    "True if the goal or one of its answers is undefined"::
+    seen_goal(T, _, _, Id, Description),
+    (   goal_result(Description, undefined)
+    ->  true
+    ;   get_dict(undefined_count, Description, _)
+    ).
+
+goal_text(T, Id:name, Text:prolog) :<-
+    "Text of a goal"::
+    seen_goal(T, _, _, Id, Description),
+    !,
+    Text = Description.goal.
+
+:- pce_group(filter).
+
+wanted(T, Filter:prolog) :<-
+    "Filter the user wants to see"::
+    get(T, text, Text),
+    (   Text == ""
+    ->  Scope = top
+    ;   get(T, scope, Scope)
+    ),
+    Filter = filter(Text, Scope).
+
+filter(T, Text:prolog) :->
+    "Show goals that match Text.  Show all if Text is \"\""::
+    send(T, slot, text, Text),
+    get(T, container, prolog_recording_view, View),
+    send(View, apply_filter).
+
+filter_below(T, Id:name) :->
+    "Filter the goals below a goal"::
+    send(T, scope, Id),
+    get(T, container, prolog_recording_view, View),
+    send(View, apply_filter),
+    in_pce_thread(late_start(View)).    % closing the popup moves the focus
+
+late_start(View) :-
+    (   object(View)
+    ->  send(View, filter)
+    ;   true
+    ).
+
+scope(T, Id:name) :->
+    "Set the goal below which we filter"::
+    send(T, slot, scope, Id),
+    (   get(T, container, prolog_recording_view, View),
+        get(View, window, prolog_recording_filter, D)
+    ->  (   Id \== top,
+            get(T, goal_text, Id, Goal)
+        ->  send(D, below, Goal)
+        ;   send(D, below, @nil)
+        )
+    ;   true
+    ).
+
+show_filter(T, Result:prolog) :->
+    "Show the goals found by filter/4 or all goals"::
+    Callers = Result.get(callers, []),
+    forall(member(Caller, Callers), remember(Caller, T)),
+    send_super(T, clear),
+    (   Result.text == ""
+    ->  send(T, slot, matches, 0),
+        show_goal(top, T),
+        forall(member(Caller, Callers),
+               show_children(Caller.path, T))
+    ;   show_matches(Result, T)
+    ),
+    get(T, current, Current),
+    (   get(T, node, Current, CurrentNode)
+    ->  send(T, selection, Current),
+        send(T, normalise, CurrentNode?image, y)
+    ;   true
+    ).
+
+show_matches(Result, T) :-
+    Scope = Result.scope,
+    show_goal(Scope, T),
+    forall(member(Goal, Result.goals),
+           ( remember_goal(Goal, T),
+             show_goal(Goal.path, T)
+           )),
+    findall(Path, (   member(Goal, Result.goals),
+                      get_dict(match, Goal, true),
+                      Path = Goal.path
+                  ;   seen_goal(T, _, _, Path, Description),
+                      matches(Result.text, Scope, Path, Description)
+                  ), Paths0),
+    sort(Paths0, Paths),
+    length(Paths, Count),
+    send(T, slot, matches, Count),
+    forall(member(Path, Paths), show_match(Path, T)).
+
+show_match(Path, T) :-
+    show_goal(Path, T),
+    get(T, node, Path, Node),
+    send(Node, font, bold).
+
+%   True if the goal at Path matches the current filter.
+
+is_match(Path, Description, T) :-
+    get(T, applied, filter(Text, Scope)),
+    matches(Text, Scope, Path, Description).
+
+matches(Text, Scope, Path, Description) :-
+    below(Scope, Path),
+    dd_text_matches(Text, Description.goal).
+
+below(top, Path) :-
+    !,
+    Path \== top.
+below(Scope, Path) :-
+    atom_concat(Scope, '.', Prefix),
+    sub_atom(Path, 0, _, _, Prefix).
+
+is_filtered(T) :-
+    get(T, applied, filter(Text, _)),
+    Text \== "".
+
+:- pce_group(browse).
 
 select_node(T, Id:name) :->
     "Go to the goal the user clicked"::
@@ -708,8 +1076,12 @@ expand_node(T, Id:name) :->
     "Go to a goal to find its children, unless we have them"::
     (   get(T, node, Id, Node),
         send(Node?sons, empty)
-    ->  get(T, container, prolog_recording_view, View),
-        ignore(send(View, request, move(path(Id))))
+    ->  (   complete(T, Id, _)
+        ->  show_children(Id, T)
+        ;   get(T, container, prolog_recording_view, View),
+            send(T, slot, expand, Id),
+            ignore(send(View, request, move(path(Id))))
+        )
     ;   true
     ).
 
@@ -720,52 +1092,143 @@ collapse_node(_T, _Id:name) :->
 show_goal(T, Description:prolog) :->
     "Add the current goal and its children and select it"::
     Path = Description.path,
-    add_node(Path, Description, T),
+    remember(Description, T),
+    show_goal(Path, T),
     get(T, node, Path, Node),
-    more_node(Path, More),
-    (   get(T, node, More, MoreNode)
-    ->  send(MoreNode, delete_tree)
-    ;   true
+    (   is_filtered(T),
+        \+ get(T, expand, Path)
+    ->  forall(( seen_goal(T, Path, _, ChildPath, Child),
+                 is_match(ChildPath, Child, T)
+               ),
+               show_match(ChildPath, T))
+    ;   show_children(Path, T)
     ),
-    forall(( member(Child, Description.children),
-             child_path(Path, Child.step, ChildPath)
-           ),
-           add_node(ChildPath, Child, T)),
-    (   get_dict(child_count, Description, Count)
-    ->  length(Description.children, Shown),
-        Hidden is Count-Shown,
-        format(string(Label), '... ~D more goals', [Hidden]),
-        send(Node, son, toc_file(Label, More))
-    ;   true
-    ),
-    (   send(Node?sons, empty)
-    ->  (   Description.message == ""
-        ->  send(Node, can_expand, @off)
-        ;   true                        % move failed: no change
-        )
-    ;   send(Node, collapsed, @off)
+    send(T, slot, expand, @nil),
+    (   \+ send(Node?sons, empty)
+    ->  open_node_(Node)
+    ;   seen_goal(T, Path, _, _, _)     % hidden by the filter
+    ->  true
+    ;   Description.message == ""
+    ->  send(Node, can_expand, @off)
+    ;   true                            % move failed: no change
     ),
     send(T, slot, current, Path),
     send(T, selection, Path),
     send(T, normalise, Node?image, y).
 
-add_node(Path, _, T) :-
+%   Remember a goal and its children.
+
+remember(Description, T) :-
+    Path = Description.path,
+    remember_goal(Description, T),
+    forall(member(Child, Description.children),
+           ( child_path(Path, Child.step, ChildPath),
+             remember_goal(Child.put(path, ChildPath), T)
+           )),
+    (   Description.message \== ""
+    ->  true
+    ;   length(Description.children, Shown),
+        Hidden is Description.get(child_count, Shown)-Shown,
+        retractall(complete(T, Path, _)),
+        assertz(complete(T, Path, Hidden))
+    ).
+
+remember_goal(Description, T) :-
+    Path = Description.path,
+    (   seen_goal(T, _, _, Path, _)
+    ->  true
+    ;   parent_path(Path, Parent),
+        path_step(Path, Step),
+        assertz(seen_goal(T, Parent, Step, Path, Description))
+    ).
+
+%   Show the children we know if the goal was visited.  Before that we may
+%   know only those that match some filter.
+
+show_children(Parent, T) :-
+    (   complete(T, Parent, _)
+    ->  findall(Step-Path, seen_goal(T, Parent, Step, Path, _), Pairs0),
+        keysort(Pairs0, Pairs),
+        forall(member(_-Path, Pairs), show_goal(Path, T)),
+        show_more(Parent, T)
+    ;   true
+    ).
+
+show_more(Path, T) :-
+    more_node(Path, More),
+    (   get(T, node, More, MoreNode)
+    ->  send(MoreNode, delete_tree)
+    ;   true
+    ),
+    (   complete(T, Path, Hidden),
+        Hidden > 0
+    ->  format(string(Label), '... ~D more goals', [Hidden]),
+        get(T, node, Path, Node),
+        send(Node, son, toc_file(Label, More))
+    ;   true
+    ).
+
+open_node_(Node) :-
+    (   send(Node?sons, empty)
+    ->  true
+    ;   send(Node, collapsed, @off)
+    ).
+
+%   Make sure there is a node for Path, creating its callers if needed.
+
+show_goal(Path, T) :-
     get(T, node, Path, _),
     !.
-add_node(Path, Description, T) :-
+show_goal(Path, T) :-
+    seen_goal(T, Parent, Step, Path, Description),
+    !,
+    new_node(Path, Description, Node, T),
+    (   Parent == ''
+    ->  send(T, root, Node)
+    ;   show_goal(Parent, T),
+        send(T, son, Parent, Node),
+        get(T, node, Parent, ParentNode),
+        order_son(ParentNode, Node, Step),
+        send(ParentNode, collapsed, @off)
+    ).
+
+%   Sons are ordered by their step.
+
+order_son(Parent, Node, Step) :-
+    get(Parent?sons, size, Size),
+    (   Size > 1,
+        get(Parent?sons, nth1, Size-1, Previous),
+        \+ before(Previous, Step)
+    ->  chain_list(Parent?sons, Sons),
+        findall(Son, ( member(Son, Sons),
+                       Son \== Node,
+                       before(Son, Step)
+                     ), Before),
+        (   last(Before, After)
+        ->  send(Node, move_after, After)
+        ;   send(Node, move_after, @nil)
+        )
+    ;   true
+    ).
+
+before(Son, Step) :-
+    get(Son, identifier, Id),
+    \+ more_node(_, Id),
+    path_step(Id, Step0),
+    Step0 @< Step.
+
+new_node(Path, Description, Node, T) :-
     goal_label(Description, Label),
     goal_image(Description, ImageName),
     pce_image(ImageName, Image),
     (   get_dict(trusted, Description, true)
     ->  CanExpand = @off
+    ;   complete(T, Path, _),
+        \+ seen_goal(T, Path, _, _, _)
+    ->  CanExpand = @off
     ;   CanExpand = @on
     ),
-    new(Node, toc_folder(Label, Path, Image, Image, CanExpand)),
-    (   Path == top
-    ->  send(T, root, Node)
-    ;   parent_path(Path, Parent),
-        send(T, son, Parent, Node)
-    ).
+    new(Node, toc_folder(Label, Path, Image, Image, CanExpand)).
 
 pce_image(Name, Image) :-
     get(@pce, convert, normal, font, Font),
@@ -837,6 +1300,9 @@ child_path(top, Step, Path) :-
 child_path(Parent, Step, Path) :-
     atomic_list_concat([Parent,Step], '.', Path).
 
+parent_path(top, Parent) :-
+    !,
+    Parent = ''.
 parent_path(Path, Parent) :-
     (   sub_atom(Path, B, _, A, '.'),
         \+ ( sub_atom(Path, B1, _, _, '.'), B1 > B ),
@@ -845,10 +1311,115 @@ parent_path(Path, Parent) :-
     ;   Parent = top
     ).
 
+%   Step is the last step of Path: an integer, `s` or `aN`.
+
+path_step(Path, Step) :-
+    file_name_extension(_, Last0, Path),
+    (   Last0 == ''
+    ->  Last = Path
+    ;   Last = Last0
+    ),
+    (   atom_number(Last, Step)
+    ->  true
+    ;   Step = Last
+    ).
+
 more_node(Path, Id) :-
     atom_concat('more:', Path, Id).
 
 :- pce_end_class(prolog_recording_tree).
+
+
+                /*******************************
+                *            FILTER            *
+                *******************************/
+
+:- pce_begin_class(prolog_recording_filter, dialog,
+                   "Filter the recorded goals").
+
+class_variable(border, size, size(0,0)).
+
+initialise(D) :->
+    send_super(D, initialise),
+    send(D, gap, size(5,2)),
+    send(D, pen, 0),
+    send(D, append, new(F, goal_filter_item(filter, message(D, filter, @arg1)))),
+    send(F, show_label, @off),
+    send(D, below, @nil).
+
+resize(D) :->
+    send(D, layout, D?visible?size).
+
+below(D, Goal:prolog) :->
+    "Tell we search below Goal.  Use @nil for all goals"::
+    get(D, member, filter, F),
+    (   Goal == @nil
+    ->  send(F, placeholder, 'Filter goals')
+    ;   send(F, placeholder, string('Filter goals below %s', Goal))
+    ).
+
+filter(D, Text:prolog) :->
+    "Show goals that match Text"::
+    get(D, container, prolog_recording_view, View),
+    get(View, member, stack, Tree),
+    send(Tree, filter, Text).
+
+start(D) :->
+    "Give the keyboard to the filter"::
+    get(D, member, filter, F),
+    send(D, keyboard_focus, F),
+    get(D, container, prolog_recording_view, View),
+    send(View, current, D).
+
+stop(D) :->
+    "Give the keyboard back to the goals"::
+    get(D, container, prolog_recording_view, View),
+    get(View, member, stack, Tree),
+    send(View, current, Tree).
+
+:- pce_end_class(prolog_recording_filter).
+
+:- pce_begin_class(goal_filter_item, filter_item,
+                   "Filter using plain text").
+
+typed(FI, Id:'event|event_id') :->
+    "Return goes to the goals, escape also clears the filter"::
+    (   send(Id, instance_of, event)
+    ->  get(Id, id, Key)
+    ;   Key = Id
+    ),
+    (   Key == 'RET'
+    ->  send(FI?device, stop)
+    ;   Key == 'ESC'
+    ->  send(FI, clear),
+        send(FI?device, stop)
+    ;   send_super(FI, typed, Id)
+    ).
+
+apply_filter(FI) :->
+    "Call <-filter_message with the text"::
+    get(FI?displayed_value, value, Text0),
+    atom_string(Text0, Text),
+    get(FI, filter_message, Message),
+    send(Message, forward, prolog(Text)).
+
+:- pce_end_class(goal_filter_item).
+
+
+                /*******************************
+                *        RESIDUAL PROGRAM      *
+                *******************************/
+
+:- pce_begin_class(prolog_residual_program, object,
+                   "Residual program shown in a term viewer").
+
+variable(value, prolog, get, "Term for view_term/2").
+
+initialise(P, Clauses:prolog) :->
+    send_super(P, initialise),
+    send(P, slot, value, '$program'(Clauses)).
+
+:- pce_end_class(prolog_residual_program).
 
 
                 /*******************************

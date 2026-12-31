@@ -76,7 +76,7 @@ resource(port_exit,   image, image('port_exit.svg')).
 resource(port_redo,   image, image('port_redo.svg')).
 resource(port_fail,   image, image('port_fail.svg')).
 resource(port_except, image, image('port_except.svg')).
-resource(undefined,   image, image('undefined.svg')).
+resource(port_undefined, image, image('port_undefined.svg')).
 resource(port_ndet,   image, image('ndet.svg')).
 resource(port_stack,  image, image('stack.svg')).
 resource(port_stop,   image, image('stop.svg')).
@@ -124,7 +124,7 @@ port(exit,       port_exit).
 port(redo,       port_redo).
 port(fail,       port_fail).
 port(exception,  port_except).
-port(undefined,  undefined).
+port(undefined,  port_undefined).
 port(unify,      -).
 port(choice,     port_ndet).
 port(frame,      port_stack).
