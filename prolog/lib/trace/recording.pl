@@ -183,7 +183,7 @@ filter(Which, Text, Scope, State0, State, Result) =>
     ->  tables(Which, Session0, Session, Tables, [reset(true)])
     ;   dd_move(path(Scope), Session0, Session1),
         tables(Which, Session1, Session2, Tables,
-               [reset(true), open(all)]),
+               [reset(true), open(all), max_goals(500)]),
         Session = Session0.put(#{ opened:Session2.opened,
                                   tables:Session2.tables })
     ),
@@ -192,7 +192,8 @@ filter(Which, Text, Scope, State0, State, Result) =>
                 tables:Tables.put(reset, true) }.
 
 tables(tabled, S0, S, Tables, Options) =>
-    dd_tabled(S0, S, Tables, [max_depth(6)|Options]).
+    append(Options, [open(decisive),max_goals(100),max_depth(6)], Options1),
+    dd_tabled(S0, S, Tables, Options1).
 tables(undefined, S0, S, Tables, Options) =>
     append(Options, [undefined(true),open(undefined),max_depth(6)], Options1),
     dd_tabled(S0, S, Tables, Options1).
@@ -594,7 +595,11 @@ filtering(F) :->
 source_typed(F, Typed:'event|event_id') :->
     "Use the keys of the buttons, unless the user types a filter"::
     \+ send(F, filtering),
-    send_super(F, source_typed, Typed).
+    (   get(F, window, prolog_recording_filter, D),
+        send(D, button_typed, Typed)
+    ->  true
+    ;   send_super(F, source_typed, Typed)
+    ).
 
 input_focus(F, Focus:bool) :->
     "Give the keyboard to the source, unless the user types a filter"::
@@ -685,16 +690,6 @@ search(F, Path:[name]) :->
     ->  send(F, request, move(search))
     ;   send(F, report, warning, 'Already showing all calls')
     ).
-
-tabled(F) :->
-    "Toggle showing only tabled goals"::
-    get(F, member, stack, Tree),
-    send(Tree, toggle, tabled).
-
-undefined_goals(F) :->
-    "Toggle showing only tabled goals that are undefined"::
-    get(F, member, stack, Tree),
-    send(Tree, toggle, undefined).
 
 next_answer(F) :->
     "Ask for the next answer of the query"::
@@ -898,12 +893,6 @@ recording_button(+details,     [0'v],                'details.svg',
                  'Show value of the selected variable').
 recording_button(+residual,    [0'r],                'residual.svg',
                  'Show residual program of undefined goal').
-recording_button(+filter,      [0'/],                'tool/graph-filter.svg',
-                 'Filter the goals').
-recording_button(+tabled,      [0'T],                'table_exit.svg',
-                 'Show only tabled goals').
-recording_button(+undefined_goals, [0'U],            'table_undefined.svg',
-                 'Show only undefined tabled goals').
 recording_button(+terminal,    [0'B],                'terminal.svg',
                  'Open new terminal').
 recording_button(gap,          -,                    -, -).
@@ -1099,13 +1088,12 @@ wanted(T, Filter:prolog) :<-
     get(T, which, Which),
     Filter = filter(Text, Scope, Which).
 
-toggle(T, Which:{tabled,undefined}) :->
-    "Show only some goals or, if we do so, all goals"::
-    (   get(T, which, Which)
-    ->  send(T, slot, which, all)
-    ;   send(T, slot, which, Which)
-    ),
+which(T, Which:{all,tabled,undefined}) :->
+    "Show all goals or only some"::
+    send(T, slot, which, Which),
     get(T, container, prolog_recording_view, View),
+    get(View, window, prolog_recording_filter, D),
+    send(D, which, Which),
     send(View, apply_filter).
 
 filter(T, Text:prolog) :->
@@ -1709,6 +1697,43 @@ more_node(Path, Id) :-
                 *            FILTER            *
                 *******************************/
 
+%   tree_button(?Which, ?Key, -Image, -Balloon)
+%
+%   Buttons that select the goals to show.  At most one is active.
+
+tree_button(tabled,    'T', table_true,      'Show only tabled goals').
+tree_button(undefined, 'U', table_undefined, 'Show only undefined tabled goals').
+
+:- pce_begin_class(goal_filter_button, tool_status_button,
+                   "Button that shows whether a filter is active").
+
+class_variable(size, [size], size(18,18), "Leave room to show I am active").
+class_variable(pressed_colour, colour, ui_accent, "Background if active").
+
+:- pce_end_class(goal_filter_button).
+
+:- pce_begin_class(goal_filter_bar, tool_bar,
+                   "Buttons that are centered on the filter text").
+
+initialise(TB, Client:object) :->
+    send_super(TB, initialise, Client),
+    send(TB, name, tool_bar).
+
+reference(TB, Ref:point) :<-
+    "Center me relative to the text item"::
+    (   get(TB, device, Dev),
+        Dev \== @nil,
+        get(Dev, member, filter, F)
+    ->  get(F?reference, y, FY),
+        get(F, height, FH),
+        get(TB, height, H),
+        Y is FY + (H-FH)//2,
+        new(Ref, point(0, Y))
+    ;   get_super(TB, reference, Ref)
+    ).
+
+:- pce_end_class(goal_filter_bar).
+
 :- pce_begin_class(prolog_recording_filter, dialog,
                    "Filter the recorded goals").
 
@@ -1718,7 +1743,18 @@ initialise(D) :->
     send_super(D, initialise),
     send(D, gap, size(5,2)),
     send(D, pen, 0),
-    send(D, append, new(F, goal_filter_item(filter, message(D, filter, @arg1)))),
+    send(D, append, new(TB, goal_filter_bar(D))),
+    forall(tree_button(Which, Key, Image, Balloon),
+           ( format(atom(Help), '~w (~w)', [Balloon, Key]),
+             send(TB, append,
+                  goal_filter_button(message(D, show_only, Which, @arg1),
+                                     image(resource(Image)), Help,
+                                     name := Which))
+           )),
+    send(D, append, new(F, goal_filter_item(filter, message(D, filter, @arg1))),
+         right),
+    send(TB, alignment, left),
+    send(F, alignment, left),
     send(F, show_label, @off),
     send(D, below, @nil).
 
@@ -1729,7 +1765,7 @@ below(D, Goal:prolog) :->
     "Tell we search below Goal.  Use @nil for all goals"::
     get(D, member, filter, F),
     (   Goal == @nil
-    ->  send(F, placeholder, 'Filter goals')
+    ->  send(F, placeholder, 'Filter goals (/)')
     ;   send(F, placeholder, string('Filter goals below %s', Goal))
     ).
 
@@ -1738,6 +1774,44 @@ filter(D, Text:prolog) :->
     get(D, container, prolog_recording_view, View),
     get(View, member, stack, Tree),
     send(Tree, filter, Text).
+
+show_only(D, Which:{tabled,undefined}, Only:bool) :->
+    "Show only some goals or, if Only is @off, all goals"::
+    get(D, container, prolog_recording_view, View),
+    get(View, member, stack, Tree),
+    (   Only == @on
+    ->  send(Tree, which, Which)
+    ;   send(Tree, which, all)
+    ),
+    send(D, stop).                      % clicking a button gave us the keyboard
+
+which(D, Which:{all,tabled,undefined}) :->
+    "Update the buttons"::
+    get(D, member, tool_bar, TB),
+    forall(tree_button(Name, _, _, _),
+           ( get(TB, member, Name, Button),
+             (   Name == Which
+             ->  send(Button, value, @on)
+             ;   send(Button, value, @off)
+             )
+           )).
+
+button_typed(D, Typed:'event|event_id') :->
+    "Handle the keys of the buttons"::
+    (   send(Typed, instance_of, event)
+    ->  \+ send(Typed, is_a, meta),
+        get(Typed, id, Id)
+    ;   Id = Typed
+    ),
+    integer(Id),
+    char_code(Key, Id),
+    (   Key == (/)
+    ->  send(D, start)
+    ;   tree_button(Name, Key, _, _),
+        get(D, member, tool_bar, TB),
+        get(TB, member, Name, Button),
+        send(Button, execute)
+    ).
 
 start(D) :->
     "Give the keyboard to the filter"::

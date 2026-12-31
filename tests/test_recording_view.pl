@@ -360,30 +360,53 @@ filter_move(P1, Path, P2, View) :-
 %   Showing only tabled goals.  The proof of no_win(1) calls win(1), which
 %   depends on win(2) and the other way around.
 
-test(tabled, [ T1-T2-Labels == [top,'2.1']-[top,'2.1','2.1.2.1']-
-                               ['not win(1)  (1 answer, undefined)'] ]) :-
-    browse(no_win(1), tabled(T1, T2, Labels), _).
+test(tabled, [ T1-Labels-Path == [top,'2.1','2.1.2.1','2.1.2.1.2.1',
+                                  '2.1.2.1.3.1']-
+                                 ['not win(1)  (1 answer, undefined)']-
+                                 '2.1' ]) :-
+    browse(no_win(1), tabled(T1, Labels, Path), _).
 
-tabled(T1, T2, Labels, View) :-
-    ask(View, tabled),
+tabled(T1, Labels, Path, View) :-
+    ask(View, source_typed(0'T)),
     paths(View, T1),
     goals(View, top, Labels),
     ask(View, down),
-    paths(View, T2).
+    current(View, Path).
+
+%   Only one of the buttons is active
+
+test(tree_buttons, [ V0-V1-V2-V3 == (off-off)-(on-off)-(off-on)-(off-off) ]) :-
+    browse(no_win(1), tree_buttons(V0, V1, V2, V3), _).
+
+tree_buttons(V0, V1, V2, V3, View) :-
+    button_values(View, V0),
+    ask(View, source_typed(0'T)),
+    button_values(View, V1),
+    ask(View, source_typed(0'U)),
+    button_values(View, V2),
+    ask(View, source_typed(0'U)),
+    button_values(View, V3),
+    assertion(\+ send(View, filtering)).
+
+button_values(View, Tabled-Undefined) :-
+    get(View, window, prolog_recording_filter, D),
+    get(D, member, tool_bar, TB),
+    get(?(TB, member, tabled), value, @Tabled),
+    get(?(TB, member, undefined), value, @Undefined).
 
 test(undefined_goals, [ U-Current-All-Which ==
                         [top,'2.1','2.1.2.1','2.1.2.1.2.1']-'2.1'-true-all ]) :-
     browse(no_win(1), undefined_goals(U, Current, All, Which), _).
 
 undefined_goals(U, Current, All, Which, View) :-
-    ask(View, undefined_goals),
+    ask(View, source_typed(0'U)),
     paths(View, U),
     get(View, member, stack, Tree),
     ask(View, down),
     send(Tree, select_node, '2.1.2.1.2.1'),     % seen: go to the first
     wait_until(get(View, mode, wait_user)),
     current(View, Current),
-    ask(View, undefined_goals),
+    ask(View, source_typed(0'U)),
     paths(View, Paths),
     (   subset([top,'1','2','2.1','2.1.1','2.1.2'], Paths)
     ->  All = true
@@ -393,11 +416,13 @@ undefined_goals(U, Current, All, Which, View) :-
 
 %   Finds goals that were not shown, as for all goals.
 
-test(tabled_filter, [ P1-B1-P2 == [top,'2.1','2.1.2.1']-['2.1.2.1']-[top,'2.1'] ]) :-
+test(tabled_filter, [ P1-B1-P2 == [top,'2.1','2.1.2.1']-['2.1.2.1']-
+                               [top,'2.1','2.1.2.1','2.1.2.1.2.1',
+                                '2.1.2.1.3.1'] ]) :-
     browse(no_win(1), tabled_filter(P1, B1, P2), _).
 
 tabled_filter(P1, B1, P2, View) :-
-    ask(View, tabled),
+    ask(View, source_typed(0'T)),
     type_filter(View, "win(2)"),
     paths(View, P1),
     bold_paths(View, B1),
