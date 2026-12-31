@@ -144,7 +144,8 @@ trace_goal_2(Goal) :-
     notrace,
     (   Det == true
     ->  true
-    ;   in_pce_thread_sync(send(@(display), confirm, 'Retry goal?'))
+    ;   in_pce_thread_sync(send(@(display), confirm, @(default), @(default),
+                               'Retry goal?'))
     ->  trace, fail
     ;   !
     ).
