@@ -353,6 +353,18 @@ getPointsFont(FontObj f)
   answer(getHeightFont(f));
 }
 
+
+/* The point size at which f is displayed, i.e., after applying
+ * font.scale.
+ */
+
+double
+scaledPointsFont(FontObj f)
+{ ws_create_font(f);			/* loads font.scale */
+
+  return valNum(getPointsFont(f)) * ws_font_scale();
+}
+
 static Any
 getPangoPropertyFont(FontObj f, Name property)
 { return ws_get_pango_property(f, property);

@@ -97,7 +97,14 @@ cells(Cols0, Rows0, Cols, Rows) :-
 
 caret_size(Size) :-
     get(class(text_cursor), class_variable, height, CV),
-    get(CV, value, Size).
+    get(CV, value, Size0),
+    new(T, terminal_image),
+    get(T, font, Font),
+    get(Font, points, Points),
+    free(T),
+    get(class(font), class_variable, scale, ScaleCV),
+    get(ScaleCV, value, Scale),
+    Size is Size0*Points*Scale/14.
 
 %   The xpce caret of the last row starts one pixel above the baseline
 %   of that row.  One pixel is left for anti-aliasing.

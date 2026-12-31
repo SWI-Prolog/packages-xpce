@@ -64,6 +64,7 @@
 
 #define CARET_LINE_WIDTH  2.0		/* width of a bar or underline */
 #define CARET_BLOCK_ALPHA 0.5		/* opacity of a block */
+#define CARET_REF_POINTS  14.0		/* font size for text_cursor.height */
 
 static status	styleTextCursor(TextCursor c, Name style);
 
@@ -88,24 +89,30 @@ text_caret_style(FontObj font)
 }
 
 
-/* Size of the xpce caret, from the class variable text_cursor.height
+/* Size of the xpce caret for a font.  The class variable
+ * text_cursor.height is the size for a font of CARET_REF_POINTS, the
+ * default size of the font `tt`.  The caret scales with the font.
  */
 
 static double
-xpce_caret_size(void)
+xpce_caret_size(FontObj font)
 { Int h = getClassVariableValueClass(ClassTextCursor, NAME_height);
+  double size = h ? valNum(h) : 11.0;
 
-  return h ? valNum(h) : 11.0;
+  if ( notDefault(font) && notNil(font) )
+    size *= scaledPointsFont(font)/CARET_REF_POINTS;
+
+  return size;
 }
 
 
 /* text_caret_area() computes the area of a caret of the given style
  * for the character cell at (x,y) of width w and height h.  b is the
- * baseline, relative to y.
+ * baseline, relative to y.  The size of the xpce caret depends on font.
  */
 
 void
-text_caret_area(Name style,
+text_caret_area(Name style, FontObj font,
 		double x, double y, double w, double h, double b,
 		double *ax, double *ay, double *aw, double *ah)
 { if ( style == NAME_block )
@@ -123,7 +130,7 @@ text_caret_area(Name style,
     *aw = w;
     *ah = CARET_LINE_WIDTH;
   } else if ( style == NAME_xpce )
-  { double s = xpce_caret_size();
+  { double s = xpce_caret_size(font);
 
     *ax = x - s/2.0;
     *ay = y + b - 1.0;
@@ -426,7 +433,8 @@ RedrawAreaTextCursor(TextCursor c, Area a)
 
 static status
 fontTextCursor(TextCursor c, FontObj font)
-{ if ( c->style != NAME_image )
+{ assign(c, font, font);
+  if ( c->style != NAME_image )
     TRY(styleTextCursor(c, text_caret_style(font)));
 
   return geometryGraphical(c, DEFAULT, DEFAULT,
@@ -453,7 +461,7 @@ setTextCursor(TextCursor c, Int x, Int y, Int w, Int h, Int b)
   } else
   { double ax, ay, aw, ah;
 
-    text_caret_area(c->style,
+    text_caret_area(c->style, c->font,
 		    valNum(x), valNum(y), valNum(w), valNum(h), valNum(b),
 		    &ax, &ay, &aw, &ah);
     TRY(geometryGraphical(c, toNum(ax), toNum(ay), toNum(aw), toNum(ah)));
@@ -536,6 +544,8 @@ static vardecl var_textCursor[] =
 { SV(NAME_style, "{bar,block,underline,xpce,image}", IV_GET|IV_STORE,
      styleTextCursor,
      NAME_appearance, "How the text_cursor object is visualised"),
+  IV(NAME_font, "font*", IV_GET,
+     NAME_appearance, "Font that defines the style and size"),
   SV(NAME_image, "image*", IV_GET|IV_STORE, imageTextCursor,
      NAME_appearance, "Image when <->style is image"),
   IV(NAME_hotSpot, "point*", IV_GET,
@@ -581,7 +591,8 @@ static classvardecl rc_textCursor[] =
      "Stop blinking after this many seconds without typing (0: never)"),
   RC(NAME_colour, RC_REFINE, "ui_cursor", NULL),
   RC(NAME_inactiveColour, RC_REFINE, "ui_cursor_inactive", NULL),
-  RC(NAME_height, "int", "11", "Size of the xpce style caret")
+  RC(NAME_height, "int", "11",
+     "Size of the xpce style caret for a 14 points font")
 };
 
 /* Class Declaration */

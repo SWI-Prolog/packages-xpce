@@ -38,7 +38,7 @@
 
 /* Functions defined in txt/textcursor.c */
 
-COMMON(void)	text_caret_area(Name style, double x, double y, double w, double h, double b, double *ax, double *ay, double *aw, double *ah);
+COMMON(void)	text_caret_area(Name style, FontObj font, double x, double y, double w, double h, double b, double *ax, double *ay, double *aw, double *ah);
 COMMON(void)	draw_text_caret(Name style, double x, double y, double w, double h, bool active, Any colour);
 COMMON(Any)	text_caret_colour(bool active);
 COMMON(Name)	text_caret_style(FontObj font);

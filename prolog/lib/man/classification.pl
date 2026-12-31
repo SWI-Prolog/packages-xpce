@@ -5850,6 +5850,7 @@ scope('V.text_cursor.connections', advanced).
 scope('V.text_cursor.cursor', advanced).
 scope('V.text_cursor.device', advanced).
 scope('V.text_cursor.displayed', advanced).
+scope('V.text_cursor.font', advanced).
 scope('V.text_cursor.handles', advanced).
 scope('V.text_cursor.hot_spot', internal).
 scope('V.text_cursor.image', internal).
