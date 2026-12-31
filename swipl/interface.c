@@ -3351,6 +3351,7 @@ pl_pce_open(term_t t, term_t mode, term_t plhandle)
     if ( (handle = pceOpen(obj, flags, (void *)&enc)) >= 0 )
     { IOSTREAM *s = Snew((void *)(intptr_t)handle, sflags, &pceFunctions);
       s->encoding = enc;
+      s->newline = SIO_NL_POSIX;	/* text in memory or handled by xpce */
       if ( enc != ENC_OCTET )
 	s->flags |= SIO_TEXT;
 
