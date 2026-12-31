@@ -45,6 +45,7 @@
 :- use_module(trace).
 :- use_module(gui).
 :- use_module(util).
+:- use_module(goal_text, []).
 :- autoload(library(lists), [append/3, last/2, member/2, nth1/3]).
 :- autoload(library(prolog_ddebug_session),
             [ dd_session/3, dd_current/2, dd_move/3, dd_describe/3,
@@ -1192,7 +1193,12 @@ show_matches(Result, T) :-
 show_match(Path, T) :-
     show_goal(Path, T),
     get(T, node, Path, Node),
-    send(Node, font, bold).
+    mark_match(Node, T).
+
+mark_match(Node, T) :-
+    get(T, applied, filter(Text, _, _)),
+    get(Node?image, label_text, Label),
+    send(Label, match, Text).
 
 %   True if the goal at Path matches the current filter.
 
@@ -1259,7 +1265,7 @@ remember_table(Goal, T) :-
 show_table_match(Path, T) :-
     show_table(Path, T),
     get(T, node, Path, Node),
-    send(Node, font, bold).
+    mark_match(Node, T).
 
 show_tables_below(Parent, T) :-
     findall(Path, tabled_goal(T, Parent, Path, _), Paths),
@@ -1316,17 +1322,18 @@ negated_result(raised,    raised).
 
 table_label(Path, Goal, Label) :-
     (   get_dict(negated, Goal, true)
-    ->  string_concat("not ", Goal.goal, Text)
+    ->  Prefix = "not"
     ;   path_step(Path, s)
-    ->  string_concat("All calls: ", Goal.goal, Text)
-    ;   Text = Goal.goal
+    ->  Prefix = "All calls:"
+    ;   Prefix = @default
     ),
     findall(Remark, table_remark(Goal, Remark), Remarks),
     (   Remarks == []
-    ->  Label = Text
-    ;   atomic_list_concat(Remarks, ', ', Remark),
-        format(string(Label), '~s  (~w)', [Text, Remark])
-    ).
+    ->  Remark = @default
+    ;   atomic_list_concat(Remarks, ', ', Remark)
+    ),
+    remark_warning(Goal, Warning),
+    Label = goal_text(Goal.goal, Prefix, Remark, Warning).
 
 table_remark(Goal, Remark) :-
     (   get_dict(negated, Goal, true),
@@ -1577,11 +1584,16 @@ before(Son, Step) :-
     Step0 @< Step.
 
 new_node(Path, Description, Node, T) :-
-    goal_label(Description, Label0),
     (   path_step(Path, s)
-    ->  string_concat("All calls: ", Label0, Label)
-    ;   Label = Label0
+    ->  Prefix = "All calls:"
+    ;   Prefix = @default
     ),
+    (   call_text(Description, Remark0)
+    ->  Remark = Remark0
+    ;   Remark = @default
+    ),
+    remark_warning(Description, Warning),
+    Label = goal_text(Description.goal, Prefix, Remark, Warning),
     goal_image(Description, ImageName),
     pce_image(ImageName, Image),
     (   get_dict(trusted, Description, true)
@@ -1598,12 +1610,6 @@ pce_image(Name, Image) :-
     get(Font, height, H),
     Size is round(H*0.8),
     new(Image, image(resource(Name), Size, Size)).
-
-goal_label(Description, Label) :-
-    (   call_text(Description, Text)
-    ->  format(string(Label), '~s  (~s)', [Description.goal, Text])
-    ;   Label = Description.goal
-    ).
 
 %   call_text(+Description, -Text) is semidet.
 %
@@ -1629,6 +1635,20 @@ call_text(_, 1, Text) =>
     Text = "1 answer".
 call_text(_, Count, Text) =>
     format(string(Text), '~D answers', [Count]).
+
+%   Warning is @on if the remark must stand out.  As ddebug/1, this is the
+%   case if the goal failed, raised an exception or is undefined.  A goal
+%   that is called through negation is expected to fail.
+
+remark_warning(Description, Warning) :-
+    goal_result(Description, Result),
+    (   (   Result == true
+        ;   Result == failed,
+            get_dict(negated, Description, true)
+        )
+    ->  Warning = @off
+    ;   Warning = @on
+    ).
 
 %   goal_image(+Description, -Image)
 %

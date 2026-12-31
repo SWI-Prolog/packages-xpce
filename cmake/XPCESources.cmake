@@ -255,7 +255,7 @@ list(APPEND XPCE_DATA_prolog_lib_swi thread_monitor.pl pce_profile.pl
 endif()
 
 set(XPCE_DATA_prolog_lib_trace browse.pl browse_xref.pl clause.pl
-    emacs_debug_modes.pl exceptions.pl gui.pl pltracer.hlp pprint.pl
+    emacs_debug_modes.pl exceptions.pl goal_text.pl gui.pl pltracer.hlp pprint.pl
     query.pl README recording.pl settings.pl source.pl stack.pl status.pl
     test.pl
     trace.pl util.pl viewterm.pl)

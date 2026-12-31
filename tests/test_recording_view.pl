@@ -581,8 +581,8 @@ bold_paths(View, Bold) :-
 
 is_bold(Tree, Path) :-
     get(Tree, node, Path, Node),
-    get(Node?image?graphicals?tail, font, Font),
-    get(Font, style, bold).
+    get(Node?image?label_text, match, Match),
+    Match \== @nil.
 
 %   The residual program of an undefined goal.
 
@@ -652,5 +652,59 @@ test(abort) :-
 test(gui_tracer, [ Flag == false ]) :-
     browse(num(1), true, _),
     current_prolog_flag(gui_tracer, Flag).
+
+%   Labels of the goals.
+
+test(goal_text, [ Text == 'not p(\'A&B\', X, "s")  (<1 answer>)' ]) :-
+    goal_text(["m:p('A&B', X, \"s\")", "not", "<1 answer>"], GT),
+    get(GT?string, value, Text).
+test(goal_text_tooltip, [ Tip == 'm:p(1)' ]) :-
+    goal_text(["m:p(1)"], GT),
+    get(GT, help_message, tag, Msg),
+    get(Msg, value, Tip).
+test(goal_text_bold, [ Bold == [p,'=&lt;',is,p] ]) :-
+    maplist(bold,
+            ["m:p(q(1))", "1=<2", "X is 1<<2", "p(..., a b)"], Bold).
+test(goal_text_match, [ Matches == ['b(X, c','foo(x)',a] ]) :-
+    maplist(matched,
+            ["a(b(X, c))"-"b(X,c", "m:foo(x)"-"m:f", "a&b"-"a"],
+            Matches).
+test(goal_text_selected, [ On-Text-Colours == @on-'1 > 2  (failed)'-1 ]) :-
+    goal_text(["1 > 2", @default, "failed", @on], GT),
+    send(GT, selected, @on),
+    get(GT, selected, On),
+    get(GT?string, value, Text),
+    get(GT?markup, value, Markup),      % only the colour of the selection
+    aggregate_all(count, sub_atom(Markup, _, _, _, 'foreground='), Colours).
+
+bold(Goal, Text) :-
+    goal_text([Goal], GT),
+    marked(GT, 'weight="bold"', Text).
+
+matched(Goal-Match, Text) :-
+    goal_text([Goal], GT),
+    send(GT, match, Match),
+    marked(GT, 'background="ui_isearch_background"', Text).
+
+%   Text that has Attribute, joining the parts.
+
+marked(GT, Attribute, Text) :-
+    get(GT?markup, value, Markup),
+    atomic_list_concat([_|Spans], '<span', Markup),
+    findall(Part,
+            ( member(Span, Spans),
+              once(sub_atom(Span, B, _, _, >)),
+              sub_atom(Span, 0, B, _, Attributes),
+              once(sub_atom(Attributes, _, _, _, Attribute)),
+              S is B+1,
+              once(sub_atom(Span, E, _, _, '</span>')),
+              Len is E-S,
+              sub_atom(Span, S, Len, _, Part)
+            ), Parts),
+    atomic_list_concat(Parts, Text).
+
+goal_text(Args, GT) :-
+    GTTerm =.. [goal_text|Args],
+    new(GT, GTTerm).
 
 :- end_tests(recording_view).
