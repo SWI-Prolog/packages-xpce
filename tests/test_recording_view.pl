@@ -76,6 +76,7 @@ ok(_).
 
 :- table win/1.
 win(X) :- move(X, Y), tnot(win(Y)).
+no_win(X) :- num(X), tnot(win(X)).
 move(1, 2).
 move(2, 1).
 move(2, 3).
@@ -354,6 +355,53 @@ filter_move(P1, Path, P2, View) :-
     ask(View, request(move(path('1.1')))),
     type_filter(View, ""),
     current(View, Path),
+    paths(View, P2).
+
+%   Showing only tabled goals.  The proof of no_win(1) calls win(1), which
+%   depends on win(2) and the other way around.
+
+test(tabled, [ T1-T2-Labels == [top,'2.1']-[top,'2.1','2.1.2.1']-
+                               ['not win(1)  (1 answer, undefined)'] ]) :-
+    browse(no_win(1), tabled(T1, T2, Labels), _).
+
+tabled(T1, T2, Labels, View) :-
+    ask(View, tabled),
+    paths(View, T1),
+    goals(View, top, Labels),
+    ask(View, down),
+    paths(View, T2).
+
+test(undefined_goals, [ U-Current-All-Which ==
+                        [top,'2.1','2.1.2.1','2.1.2.1.2.1']-'2.1'-true-all ]) :-
+    browse(no_win(1), undefined_goals(U, Current, All, Which), _).
+
+undefined_goals(U, Current, All, Which, View) :-
+    ask(View, undefined_goals),
+    paths(View, U),
+    get(View, member, stack, Tree),
+    ask(View, down),
+    send(Tree, select_node, '2.1.2.1.2.1'),     % seen: go to the first
+    wait_until(get(View, mode, wait_user)),
+    current(View, Current),
+    ask(View, undefined_goals),
+    paths(View, Paths),
+    (   subset([top,'1','2','2.1','2.1.1','2.1.2'], Paths)
+    ->  All = true
+    ;   All = Paths
+    ),
+    get(Tree, shows, Which).
+
+%   Finds goals that were not shown, as for all goals.
+
+test(tabled_filter, [ P1-B1-P2 == [top,'2.1','2.1.2.1']-['2.1.2.1']-[top,'2.1'] ]) :-
+    browse(no_win(1), tabled_filter(P1, B1, P2), _).
+
+tabled_filter(P1, B1, P2, View) :-
+    ask(View, tabled),
+    type_filter(View, "win(2)"),
+    paths(View, P1),
+    bold_paths(View, B1),
+    type_filter(View, ""),
     paths(View, P2).
 
 test(filter_below, [ P1-P2 == [top,'2','2.1','2.1.1']-[top,'1','2','2.1','2.1.1'] ]) :-

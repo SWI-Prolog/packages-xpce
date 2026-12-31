@@ -45,7 +45,7 @@
 :- use_module(trace).
 :- use_module(gui).
 :- use_module(util).
-:- autoload(library(lists), [last/2, member/2, nth1/3]).
+:- autoload(library(lists), [append/3, last/2, member/2, nth1/3]).
 :- autoload(library(prolog_ddebug_session),
             [ dd_session/3, dd_current/2, dd_move/3, dd_describe/3,
               dd_filter/4, dd_path/2, dd_text_matches/2
@@ -76,10 +76,12 @@ are identified by their path, see dd_path/2.  Requests are
     See dd_move/3
   - more(Path)
     Go to Path and show more children
-  - filter(Text, Scope)
+  - filter(Text, Scope, Which)
     Find the goals below the node Scope that match Text.  If Text is "",
     find what is needed to show the current node in the entire tree.  Does
-    not change the current node.
+    not change the current node.  Which is one of `all`, `tabled` to only
+    show tabled goals or `undefined` to only show tabled goals that are
+    undefined.  This remains so until the next filter request.
   - next
     Quit and ask for the next answer
   - quit
@@ -104,7 +106,8 @@ navigate_recording(Node, Options, Action) :-
     default_limit(Limit),
     open_view(View),
     send_tracer(View, clear),
-    serve(#{session:Session, limit:Limit, next:Next, message:""},
+    serve(#{session:Session, limit:Limit, next:Next, message:"",
+            which:all},
           View, Action).
 
 default_limit(100).
@@ -118,6 +121,11 @@ default_limit(100).
 %       `true` if we can ask for the next answer.
 %     - message
 %       Tells why the last request failed.
+%     - which
+%       Goals shown in the tree.  One of `all`, `tabled` or `undefined`.
+%     - tables
+%       If `which` is not `all`, the result of dd_tabled/4 for the last
+%       move.
 %
 %   While waiting, the global variable `prolog_recording` provides the state
 %   for goals that are called from the GUI.  See argument_value/2.
@@ -134,24 +142,60 @@ serve_request(State, View, Action) :-
     (   last_request(Request)
     ->  Action = Request,
         done(Action, View)
-    ;   Request = filter(Text, Scope)
-    ->  handle_filter(Text, Scope, State, View),
-        serve_request(State, View, Action)
+    ;   Request = filter(Text, Scope, Which)
+    ->  handle_filter(Text, Scope, Which, State, State1, View),
+        serve_request(State1, View, Action)
     ;   handle(Request, State, State1),
         serve(State1, View, Action)
     ).
 
-handle_filter(Text, Scope, State, View) :-
-    (   catch(interruptible(filter(Text, Scope, State, Result)), Ex, true)
+handle_filter(Text, Scope, Which, State0, State, View) :-
+    (   catch(interruptible(filter(Which, Text, Scope, State0, State1,
+                                   Result)),
+              Ex, true)
     ->  (   var(Ex)
-        ->  update_view(View, show_filter(Result))
+        ->  State = State1.put(which, Which),
+            b_setval(prolog_recording, State),
+            update_view(View, show_filter(Result.put(which, Which)))
         ;   Ex = unwind(_)
         ->  throw(Ex)
-        ;   failed_message(Ex, Message),
+        ;   State = State0,
+            failed_message(Ex, Message),
             update_view(View, report(warning, '%s', Message))
         )
-    ;   update_view(View, report(warning, 'There is no such goal'))
+    ;   State = State0,
+        update_view(View, report(warning, 'There is no such goal'))
     ).
+
+%   filter(+Which, +Text, +Scope, +State0, -State, -Result)
+%
+%   As filter/4.  If we only show tabled goals, Result has the key `tables`
+%   with the result of dd_tabled/4.  If Text is not "", this has all goals
+%   below Scope and the view selects the ones that match.
+
+filter(all, Text, Scope, State0, State, Result) =>
+    State = State0,
+    filter(Text, Scope, State0, Result).
+filter(Which, Text, Scope, State0, State, Result) =>
+    callers(State0.session, State0.limit, [], Callers),
+    Session0 = State0.session,
+    (   Text == ""
+    ->  tables(Which, Session0, Session, Tables, [reset(true)])
+    ;   dd_move(path(Scope), Session0, Session1),
+        tables(Which, Session1, Session2, Tables,
+               [reset(true), open(all)]),
+        Session = Session0.put(#{ opened:Session2.opened,
+                                  tables:Session2.tables })
+    ),
+    State = State0.put(#{session:Session, tables:Tables}),
+    Result = #{ text:Text, scope:Scope, callers:Callers,
+                tables:Tables.put(reset, true) }.
+
+tables(tabled, S0, S, Tables, Options) =>
+    dd_tabled(S0, S, Tables, [max_depth(6)|Options]).
+tables(undefined, S0, S, Tables, Options) =>
+    append(Options, [undefined(true),open(undefined),max_depth(6)], Options1),
+    dd_tabled(S0, S, Tables, Options1).
 
 %   filter(+Text, +Scope, +State, -Result)
 %
@@ -216,9 +260,14 @@ failed_message(Ex, Message) =>
     message_to_string(Ex, Message).
 
 request(move(Move), S0, S) =>
-    dd_move(Move, S0.session, Session),
+    dd_move(Move, S0.session, Session1),
     default_limit(Limit),
-    S = S0.put(#{session:Session, limit:Limit}).
+    S1 = S0.put(limit, Limit),
+    (   S0.which == all
+    ->  S = S1.put(session, Session1)
+    ;   tables(S0.which, Session1, Session, Tables, []),
+        S = S1.put(#{session:Session, tables:Tables})
+    ).
 request(more(Path), S0, S) =>
     dd_move(path(Path), S0.session, Session),
     Limit is S0.limit*5,
@@ -334,6 +383,8 @@ next_request(View, Request) :-
 %       One of bindings(List) or arguments(List), using the format of
 %       `prolog_bindings_view ->bindings`.
 %     - next, message
+%     - tables
+%       Result of dd_tabled/4 if we do not show all goals.
 
 description(State, View, Description) :-
     Session = State.session,
@@ -345,11 +396,15 @@ description(State, View, Description) :-
                 ]),
     node_source(Node, Description0, View, Source),
     node_variables(Node, Variables),
-    Description = Description0.put(#{ source:Source,
-                                      variables:Variables,
-                                      next:State.next,
-                                      message:State.message
-                                    }).
+    Description1 = Description0.put(#{ source:Source,
+                                       variables:Variables,
+                                       next:State.next,
+                                       message:State.message
+                                     }),
+    (   State.which == all
+    ->  Description = Description1
+    ;   Description = Description1.put(tables, State.tables)
+    ).
 
 %   For a proof or answer, show the clause that was used.  Otherwise, show
 %   the call.
@@ -555,7 +610,7 @@ input_focus(F, Focus:bool) :->
 
 browse_request(move(_)).
 browse_request(more(_)).
-browse_request(filter(_,_)).
+browse_request(filter(_,_,_)).
 
 %   The user may close the window before we get here.
 
@@ -593,19 +648,29 @@ next_request(F, Request:prolog) :<-
 
 up(F) :->
     "Go to the goal that called the current one"::
-    send(F, request, move(up)).
+    send(F, move, up).
 
 down(F) :->
     "Go to the first goal called by the current one"::
-    send(F, request, move(down(1))).
+    send(F, move, down(1)).
 
 previous(F) :->
     "Go to the previous goal of the same clause"::
-    send(F, request, move(sibling(-1))).
+    send(F, move, sibling(-1)).
 
 next(F) :->
     "Go to the next goal of the same clause"::
-    send(F, request, move(sibling(1))).
+    send(F, move, sibling(1)).
+
+move(F, Move:prolog) :->
+    "Go to a nearby goal in the tree we show"::
+    get(F, member, stack, Tree),
+    (   get(Tree, shows, all)
+    ->  send(F, request, move(Move))
+    ;   get(Tree, neighbour, Move, Path)
+    ->  send(F, request, move(path(Path)))
+    ;   send(F, report, warning, 'There is no such goal')
+    ).
 
 top(F) :->
     "Go to the query"::
@@ -620,6 +685,16 @@ search(F, Path:[name]) :->
     ->  send(F, request, move(search))
     ;   send(F, report, warning, 'Already showing all calls')
     ).
+
+tabled(F) :->
+    "Toggle showing only tabled goals"::
+    get(F, member, stack, Tree),
+    send(Tree, toggle, tabled).
+
+undefined_goals(F) :->
+    "Toggle showing only tabled goals that are undefined"::
+    get(F, member, stack, Tree),
+    send(Tree, toggle, undefined).
 
 next_answer(F) :->
     "Ask for the next answer of the query"::
@@ -653,8 +728,7 @@ apply_filter(F) :->
         get(Tree, wanted, Wanted),
         \+ get(Tree, applied, Wanted)
     ->  send(Tree, slot, applied, Wanted),
-        Wanted = filter(Text, Scope),
-        send(F, request, filter(Text, Scope))
+        send(F, request, Wanted)
     ;   true
     ).
 
@@ -719,7 +793,11 @@ show_filter(F, Result:prolog) :->
     "Show the goals found by filter/4"::
     get(F, member, stack, Tree),
     send(Tree, show_filter, Result),
-    (   get_dict(count, Result, Count)
+    (   get_dict(tables, Result, Tables)
+    ->  get(Tree, matches, Matches),
+        tables_status(Tables, Result, Matches, Text),
+        send(F, report, status, '%s', Text)
+    ;   get_dict(count, Result, Count)
     ->  get(Tree, matches, Matches),
         Shown = Result.shown,
         (   Matches == 0,
@@ -735,6 +813,21 @@ show_filter(F, Result:prolog) :->
         ;   send(F, report, status, '%d matching goals', Matches)
         )
     ;   send(F, report, status, '')
+    ).
+
+tables_status(Tables, Result, Matches, Text) :-
+    (   Result.text \== ""
+    ->  format(string(Text0), '~D matching tabled goals', [Matches])
+    ;   Result.which == tabled
+    ->  Text0 = "Only tabled goals"
+    ;   Tables.goals == []
+    ->  Text0 = "No undefined tabled goals below the query"
+    ;   length(Tables.goals, Count),
+        format(string(Text0), '~D undefined tabled goals', [Count])
+    ),
+    (   Tables.more == true
+    ->  string_concat(Text0, " (there are more)", Text)
+    ;   Text = Text0
     ).
 
 show_variables(Description, F) :-
@@ -807,6 +900,10 @@ recording_button(+residual,    [0'r],                'residual.svg',
                  'Show residual program of undefined goal').
 recording_button(+filter,      [0'/],                'tool/graph-filter.svg',
                  'Filter the goals').
+recording_button(+tabled,      [0'T],                'table_exit.svg',
+                 'Show only tabled goals').
+recording_button(+undefined_goals, [0'U],            'table_undefined.svg',
+                 'Show only undefined tabled goals').
 recording_button(+terminal,    [0'B],                'terminal.svg',
                  'Open new terminal').
 recording_button(gap,          -,                    -, -).
@@ -873,7 +970,9 @@ goes to this goal.  If the filter is removed we create the tree again.
 
 :- dynamic
     seen_goal/5,                        % Tree, Parent, Step, Path, Dict
-    complete/3.                         % Tree, Path, HiddenCount
+    complete/3,                         % Tree, Path, HiddenCount
+    tabled_goal/4,                      % Tree, Parent, Path, Dict
+    open_table/2.                       % Tree, Path
 
 resource(goal_true,      image, image('port_exit.svg')).
 resource(goal_failed,    image, image('port_fail.svg')).
@@ -892,6 +991,10 @@ variable(current, name*, get, "Path of the current goal").
 variable(text,    prolog, get, "Text to filter on").
 variable(scope,   name := top, get, "Only filter goals below this path").
 variable(applied, prolog, get, "Last filter we asked for").
+variable(which,   {all,tabled,undefined} := all, get,
+         "Goals the user wants to see").
+variable(shows,   {all,tabled,undefined} := all, get,
+         "Goals I am showing").
 variable(expand,  name*, get, "User asked to see the children of this").
 variable(matches, int := 0, get, "Number of matching goals").
 
@@ -899,7 +1002,7 @@ initialise(T) :->
     send_super(T, initialise),
     send(T, name, stack),
     send(T, slot, text, ""),
-    send(T, slot, applied, filter("", top)),
+    send(T, slot, applied, filter("", top, all)),
     get(@pce, convert, normal, font, Font),
     get(Font, ex, Ex),
     send(T, size, size(60*Ex, 100)),
@@ -913,13 +1016,19 @@ clear(T) :->
     "Remove all goals"::
     forget(T),
     send(T, slot, current, @nil),
-    send(T, slot, applied, filter("", top)),
+    send(T, slot, shows, all),
+    send(T, slot, applied, filter("", top, all)),
     send(T, scope, top),
     send_super(T, clear).
 
 forget(T) :-
     retractall(seen_goal(T, _, _, _, _)),
-    retractall(complete(T, _, _)).
+    retractall(complete(T, _, _)),
+    forget_tables(T).
+
+forget_tables(T) :-
+    retractall(tabled_goal(T, _, _, _)),
+    retractall(open_table(T, _)).
 
 event(T, Ev:event) :->
     "Use the keys of the buttons"::
@@ -955,7 +1064,7 @@ popup(T, Id:name, Popup:popup) :<-
 
 undefined(T, Id:name) :->
     "True if the goal or one of its answers is undefined"::
-    seen_goal(T, _, _, Id, Description),
+    goal_description(T, Id, Description),
     (   goal_result(Description, undefined)
     ->  true
     ;   get_dict(undefined_count, Description, _)
@@ -963,14 +1072,20 @@ undefined(T, Id:name) :->
 
 can_search(T, Id:name) :->
     "True if we can ask for all calls made by this goal"::
-    seen_goal(T, _, _, Id, Description),
+    goal_description(T, Id, Description),
     Description.kind \== call.
 
 goal_text(T, Id:name, Text:prolog) :<-
     "Text of a goal"::
-    seen_goal(T, _, _, Id, Description),
-    !,
+    goal_description(T, Id, Description),
     Text = Description.goal.
+
+goal_description(T, Id, Description) :-
+    (   seen_goal(T, _, _, Id, Description0)
+    ->  Description = Description0
+    ;   tabled_goal(T, _, Id, Description0)
+    ->  Description = Description0
+    ).
 
 :- pce_group(filter).
 
@@ -981,7 +1096,17 @@ wanted(T, Filter:prolog) :<-
     ->  Scope = top
     ;   get(T, scope, Scope)
     ),
-    Filter = filter(Text, Scope).
+    get(T, which, Which),
+    Filter = filter(Text, Scope, Which).
+
+toggle(T, Which:{tabled,undefined}) :->
+    "Show only some goals or, if we do so, all goals"::
+    (   get(T, which, Which)
+    ->  send(T, slot, which, all)
+    ;   send(T, slot, which, Which)
+    ),
+    get(T, container, prolog_recording_view, View),
+    send(View, apply_filter).
 
 filter(T, Text:prolog) :->
     "Show goals that match Text.  Show all if Text is \"\""::
@@ -1020,7 +1145,14 @@ show_filter(T, Result:prolog) :->
     Callers = Result.get(callers, []),
     forall(member(Caller, Callers), remember(Caller, T)),
     send_super(T, clear),
-    (   Result.text == ""
+    Which = Result.which,
+    send(T, slot, shows, Which),
+    shows_label(Which, Label),
+    send(T, label, Label),
+    (   get_dict(tables, Result, Tables)
+    ->  show_goal(top, T),
+        show_tables(Tables, T)
+    ;   Result.text == ""
     ->  send(T, slot, matches, 0),
         show_goal(top, T),
         forall(member(Caller, Callers),
@@ -1028,10 +1160,27 @@ show_filter(T, Result:prolog) :->
     ;   show_matches(Result, T)
     ),
     get(T, current, Current),
-    (   get(T, node, Current, CurrentNode)
-    ->  send(T, selection, Current),
+    (   nearest_node(T, Current, Id, CurrentNode)
+    ->  send(T, selection, Id),
         send(T, normalise, CurrentNode?image, y)
     ;   true
+    ).
+
+shows_label(all,       'Goals').
+shows_label(tabled,    'Tabled goals').
+shows_label(undefined, 'Undefined tabled goals').
+
+%   The current goal need not be in the tree if we do not show all goals.
+
+nearest_node(T, Path, Id, Node) :-
+    (   get(T, node, Path, Node0)
+    ->  Id = Path,
+        Node = Node0
+    ;   get(T, shows, Shows),
+        Shows \== all,
+        parent_path(Path, Parent),
+        Parent \== '',
+        nearest_node(T, Parent, Id, Node)
     ).
 
 show_matches(Result, T) :-
@@ -1060,7 +1209,7 @@ show_match(Path, T) :-
 %   True if the goal at Path matches the current filter.
 
 is_match(Path, Description, T) :-
-    get(T, applied, filter(Text, Scope)),
+    get(T, applied, filter(Text, Scope, _)),
     matches(Text, Scope, Path, Description).
 
 matches(Text, Scope, Path, Description) :-
@@ -1081,8 +1230,158 @@ below(Scope, Path) :-
     sub_atom(Path, 0, _, _, Prefix).
 
 is_filtered(T) :-
-    get(T, applied, filter(Text, _)),
+    get(T, applied, filter(Text, _, _)),
     Text \== "".
+
+:- pce_group(tables).
+
+%   If we only show tabled goals, the tree is made from tabled_goal/4.  The
+%   thread that is debugged finds the goals below a goal if the user goes
+%   there, using dd_tabled/4.
+
+show_tables(Tables, T) :-
+    (   get_dict(reset, Tables, true)
+    ->  forget_tables(T)
+    ;   true
+    ),
+    forall(member(Goal, Tables.goals), remember_table(Goal, T)),
+    forall(member(Path, Tables.opened),
+           (   open_table(T, Path)
+           ->  true
+           ;   assertz(open_table(T, Path))
+           )),
+    (   is_filtered(T)
+    ->  findall(Path, ( tabled_goal(T, _, Path, Goal),
+                        is_match(Path, Goal, T)
+                      ), Paths),
+        length(Paths, Count),
+        send(T, slot, matches, Count),
+        forall(member(Path, Paths), show_table_match(Path, T))
+    ;   send(T, slot, matches, 0),
+        forall(member(Path, Tables.opened), show_tables_below(Path, T))
+    ).
+
+remember_table(Goal, T) :-
+    Path = Goal.path,
+    (   tabled_goal(T, _, Path, _)
+    ->  true
+    ;   assertz(tabled_goal(T, Goal.parent, Path, Goal))
+    ).
+
+show_table_match(Path, T) :-
+    show_table(Path, T),
+    get(T, node, Path, Node),
+    send(Node, font, bold).
+
+show_tables_below(Parent, T) :-
+    findall(Path, tabled_goal(T, Parent, Path, _), Paths),
+    (   Paths == []
+    ->  (   get(T, node, Parent, Node)
+        ->  send(Node, can_expand, @off)
+        ;   true
+        )
+    ;   forall(member(Path, Paths), show_table(Path, T))
+    ).
+
+%   Make sure there is a node for Path and the goals above it.
+
+show_table(Path, T) :-
+    get(T, node, Path, _),
+    !.
+show_table(Path, T) :-
+    tabled_goal(T, Parent, Path, Goal),
+    !,
+    show_table(Parent, T),
+    new_table_node(Path, Goal, Node, T),
+    send(T, son, Parent, Node),
+    get(T, node, Parent, ParentNode),
+    send(ParentNode, collapsed, @off).
+
+new_table_node(Path, Goal, Node, T) :-
+    table_label(Path, Goal, Label),
+    goal_result(Goal, Result0),
+    (   get_dict(negated, Goal, true)
+    ->  negated_result(Result0, Result)
+    ;   Result = Result0
+    ),
+    atom_concat(table_, Result, ImageName),
+    pce_image(ImageName, Image),
+    (   can_open_table(Path, Goal, T)
+    ->  CanExpand = @on
+    ;   CanExpand = @off
+    ),
+    new(Node, toc_folder(Label, Path, Image, Image, CanExpand)).
+
+can_open_table(Path, Goal, T) :-
+    (   open_table(T, Path)
+    ->  tabled_goal(T, Path, _, _)
+    ;   \+ get_dict(seen, Goal, _)
+    ).
+
+%   The goal above a negated goal depends on `not Goal`.  So, we show whether
+%   this is true.
+
+negated_result(true,      failed).
+negated_result(failed,    true).
+negated_result(undefined, undefined).
+negated_result(raised,    raised).
+
+table_label(Path, Goal, Label) :-
+    (   get_dict(negated, Goal, true)
+    ->  string_concat("not ", Goal.goal, Text)
+    ;   path_step(Path, s)
+    ->  string_concat("All calls: ", Goal.goal, Text)
+    ;   Text = Goal.goal
+    ),
+    findall(Remark, table_remark(Goal, Remark), Remarks),
+    (   Remarks == []
+    ->  Label = Text
+    ;   atomic_list_concat(Remarks, ', ', Remark),
+        format(string(Label), '~s  (~w)', [Text, Remark])
+    ).
+
+table_remark(Goal, Remark) :-
+    (   get_dict(negated, Goal, true),
+        get_dict(answer_count, Goal, 0)
+    ->  Remark = "no answers"
+    ;   call_text(Goal, Remark)
+    ).
+table_remark(Goal, "seen") :-
+    get_dict(seen, Goal, _).
+
+neighbour(T, Move:prolog, Path:name) :<-
+    "Path of a nearby goal if we only show tabled goals"::
+    get(T, current, Current),
+    nearest_node(T, Current, Id, _),
+    neighbour(Move, Id, T, Path).
+
+neighbour(up, Id, T, Path) :-
+    tabled_goal(T, Path, Id, _),
+    !.
+neighbour(down(1), Id, T, Path) :-
+    tabled_goal(T, Id, Path0, Goal),
+    !,
+    first_seen(Goal, Path0, Path).
+neighbour(sibling(Offset), Id, T, Path) :-
+    tabled_goal(T, Parent, Id, _),
+    !,
+    findall(Path1, ( tabled_goal(T, Parent, Path1, Goal),
+                     (   Path1 == Id
+                     ->  true
+                     ;   \+ get_dict(seen, Goal, _)
+                     )
+                   ), Paths),
+    nth1(I0, Paths, Id),
+    !,
+    I is I0+Offset,
+    nth1(I, Paths, Path).
+
+%   Go to the place where the goal is open.
+
+first_seen(Goal, _, Path), get_dict(seen, Goal, Seen) =>
+    Path = Seen.
+first_seen(_, Path0, Path) =>
+    Path = Path0.
 
 :- pce_group(browse).
 
@@ -1091,6 +1390,10 @@ select_node(T, Id:name) :->
     get(T, container, prolog_recording_view, View),
     (   more_node(Path, Id)
     ->  Request = more(Path)
+    ;   \+ get(T, shows, all),
+        tabled_goal(T, _, Id, Goal)
+    ->  first_seen(Goal, Id, First),
+        Request = move(path(First))
     ;   Request = move(path(Id))
     ),
     (   get(T, current, Id)
@@ -1107,7 +1410,11 @@ expand_node(T, Id:name) :->
     "Go to a goal to find its children, unless we have them"::
     (   get(T, node, Id, Node),
         send(Node?sons, empty)
-    ->  (   complete(T, Id, _)
+    ->  (   \+ get(T, shows, all),
+            open_table(T, Id)
+        ->  show_tables_below(Id, T)
+        ;   get(T, shows, all),
+            complete(T, Id, _)
         ->  show_children(Id, T)
         ;   get(T, container, prolog_recording_view, View),
             send(T, slot, expand, Id),
@@ -1122,6 +1429,19 @@ collapse_node(_T, _Id:name) :->
 
 show_goal(T, Description:prolog) :->
     "Add the current goal and its children and select it"::
+    (   get_dict(tables, Description, Tables)
+    ->  remember(Description, T),
+        show_tables(Tables, T),
+        send(T, slot, expand, @nil),
+        Path = Description.path,
+        send(T, slot, current, Path),
+        nearest_node(T, Path, Id, Node),
+        send(T, selection, Id),
+        send(T, normalise, Node?image, y)
+    ;   show_any_goal(Description, T)
+    ).
+
+show_any_goal(Description, T) :-
     Path = Description.path,
     (   is_filtered(T),
         \+ complete(T, Path, _),
