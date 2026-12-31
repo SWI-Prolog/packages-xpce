@@ -641,13 +641,15 @@ action_(Action) :-
 %   exception. For example,  if  the  traced   goal  is  guarded  by
 %   call_with_time_limit/2. Here we  print  the   message  and  keep
 %   waiting. Note that this causes the  signal   to  be lost for the
-%   application.
+%   application.  Requests to unwind the stack, e.g., abort, are passed.
 %
 %   @tbd    Allow passing the error to the application
 %   @tbd    Deal with similar signals in other part of the tracing
 %           code.
 
-wait_error(E) :-
+wait_error(E), E = unwind(_) =>         % abort, halt, thread_exit
+    throw(E).
+wait_error(E) =>
     message_to_string(E, Message),
     format(user_error, 'Exception while waiting for user: ~w~n\c
                            Retrying~n', [Message]),
