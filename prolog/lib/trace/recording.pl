@@ -46,14 +46,16 @@
 :- use_module(gui).
 :- use_module(util).
 :- use_module(goal_text, []).
+:- autoload(library(aggregate), [aggregate_all/3]).
 :- autoload(library(lists), [append/3, last/2, member/2, nth1/3]).
+:- autoload(library(pairs), [pairs_values/2]).
 :- autoload(library(prolog_ddebug_session),
-            [ dd_session/3, dd_current/2, dd_move/3, dd_describe/3,
+            [ dd_session/3, dd_current/2, dd_current_children/2, dd_move/3, dd_describe/3,
               dd_filter/4, dd_path/2, dd_text_matches/2
             ]).
 :- autoload(library(prolog_diagnose),
-            [ dd_kind/2, dd_goal/2, dd_clause/2, dd_location/2,
-              dd_call_site/3, dd_bindings/2, dd_residual_program/2
+            [ dd_kind/2, dd_goal/2, dd_clause/2, dd_clauses/4, dd_location/2,
+              dd_call_site/3, dd_call_location/2, dd_bindings/2, dd_residual_program/2
             ]).
 :- autoload(library(listing), [portray_clause/2]).
 :- autoload(library(pce_emacs), [start_emacs/0]).
@@ -378,9 +380,15 @@ next_request(View, Request) :-
 
 %   Description is the result of dd_describe/3, extended with
 %
-%     - source
-%       What to show in the source window: range(File, CharA, CharZ, Style),
-%       line(File, Line, Style) or `none`.
+%     - definition
+%       How to show the definition in the source window.  This is a dict
+%       with keys `source` and `label`.  The source is one of
+%       range(File, CharA, CharZ, Style), line(File, Line, Style) or
+%       clauses(File, Marks), where Marks is a list
+%       mark(CharA, CharZ, Style, Head) and Head is the start of the clause.  The label is a string.  This dict is empty if
+%       we have no source.
+%     - call
+%       As `definition` for the goal in the clause that called it.
 %     - variables
 %       One of bindings(List) or arguments(List), using the format of
 %       `prolog_bindings_view ->bindings`.
@@ -396,9 +404,13 @@ description(State, View, Description) :-
                   max_answers(1),
                   max_depth(6)
                 ]),
-    node_source(Node, Description0, View, Source),
+    node_style(Description0, Style),
+    dd_current_children(Session, Children),
+    node_definition(Node, Children, Style, View, Definition),
+    node_call(Node, Style, View, Call),
     node_variables(Node, Variables),
-    Description1 = Description0.put(#{ source:Source,
+    Description1 = Description0.put(#{ definition:Definition,
+                                       call:Call,
                                        variables:Variables,
                                        next:State.next,
                                        message:State.message
@@ -408,20 +420,87 @@ description(State, View, Description) :-
     ;   Description = Description1.put(tables, State.tables)
     ).
 
-%   For a proof or answer, show the clause that was used.  Otherwise, show
-%   the call.
+%   For a proof or answer, the definition is the clause that was used.  For a
+%   call this is the predicate, where we mark what happened to the clauses.
 
-node_source(Node, Description, View, Source) :-
-    node_style(Description, Style),
+node_definition(Node, Children, Style, View, Definition) :-
     (   dd_clause(Node, Clause),
         clause_range(View, Clause, unify, File, CharA, CharZ)
-    ->  Source = range(File, CharA, CharZ, Style)
-    ;   dd_call_site(Node, Clause, PC),
-        clause_range(View, Clause, PC, File, CharA, CharZ)
-    ->  Source = range(File, CharA, CharZ, Style)
+    ->  nth_clause(_, Nth, Clause),
+        clause_label(Clause, Name),
+        format(string(Label), 'Clause ~D of ~w', [Nth, Name]),
+        Definition = #{ source:range(File, CharA, CharZ, Style),
+                        label:Label }
+    ;   dd_clauses(Node, Children, Clauses, [max_clauses(50)]),
+        clause_marks(Clauses, View, File, Marks)
+    ->  Clauses = [clause(Clause,_)|_],
+        clause_label(Clause, Name),
+        clauses_note(Clauses, Note),
+        format(string(Label), '~w: ~w', [Name, Note]),
+        Definition = #{ source:clauses(File, Marks), label:Label }
     ;   dd_location(Node, File:Line)
-    ->  Source = line(File, Line, Style)
-    ;   Source = none
+    ->  dd_goal(Node, Goal),
+        goal_label(Goal, Name),
+        format(string(Label), 'Definition of ~w', [Name]),
+        Definition = #{ source:line(File, Line, Style), label:Label }
+    ;   Definition = #{}
+    ).
+
+node_call(Node, Style, View, Call) :-
+    (   dd_call_site(Node, Clause, PC),
+        clause_range(View, Clause, PC, File, CharA, CharZ)
+    ->  clause_label(Clause, Name),
+        file_base_name(File, Base),
+        (   dd_call_location(Node, _:Line)
+        ->  format(string(Label), 'Called from ~w, ~w:~d', [Name, Base, Line])
+        ;   format(string(Label), 'Called from ~w, ~w', [Name, Base])
+        ),
+        Call = #{ source:range(File, CharA, CharZ, Style), label:Label }
+    ;   Call = #{}
+    ).
+
+clause_label(Clause, Label) :-
+    clause_property(Clause, predicate(_:PI)),
+    format(string(Label), '~q', [PI]).
+
+goal_label(_:Goal, Label) :-
+    functor(Goal, Name, Arity),
+    format(string(Label), '~q', [Name/Arity]).
+
+%   Marks for the clauses in the file of the first clause that is relevant.
+%   These are sorted by relevance: the first is made visible.
+
+clause_marks(Clauses, View, File, Marks) :-
+    findall(Rank-mark(File0, CharA, CharZ, Style, Head),
+            ( member(clause(Clause,Status), Clauses),
+              status_mark(Status, Rank, Style, PC),
+              clause_range(View, Clause, PC, File0, CharA, CharZ),
+              clause_range(View, Clause, unify, File0, Head, _)
+            ), Pairs0),
+    keysort(Pairs0, Pairs),
+    pairs_values(Pairs, Marks0),
+    Marks0 = [mark(File,_,_,_,_)|_],
+    findall(mark(CharA, CharZ, Style, Head),
+            member(mark(File, CharA, CharZ, Style, Head), Marks0),
+            Marks).
+
+status_mark(raised(PC),  1, exception, PC).
+status_mark(failed(PC),  2, fail,      PC).
+status_mark(stopped(PC), 3, redo,      PC).
+status_mark(undefined(_),4, undefined, unify).
+status_mark(answers(_),  5, exit,      unify).
+status_mark(match,       6, unify,     unify).
+status_mark(no_match,    7, no_match,  unify).
+
+clauses_note(Clauses, Note) :-
+    length(Clauses, Count),
+    aggregate_all(count, member(clause(_,no_match), Clauses), NoMatch),
+    Match is Count-NoMatch,
+    (   Match == 0
+    ->  Note = "no matching clause"
+    ;   Count == 1
+    ->  Note = "1 clause"
+    ;   format(string(Note), '~D of ~D clauses match', [Match, Count])
     ).
 
 clause_range(View, Clause, PC, File, CharA, CharZ) :-
@@ -534,11 +613,16 @@ variable(request,      prolog, get, "Last request of the user").
 variable(can_ask_next, bool := @off, get, "We can ask for the next answer").
 variable(undefined,    bool := @off, get, "Current goal is undefined").
 variable(can_search,   bool := @off, get, "Can show all calls of current goal").
+variable(sources,      prolog, get, "Dict with the definition and the call").
+variable(show_source,  {definition,call} := definition, get,
+         "What the user wants to see in the source window").
 
 initialise(F, Level:int, Thread:'int|name') :->
     send_super(F, initialise, recording, Level, Thread),
     get(F, member, stack, Tree),
     send(F, append_window, new(prolog_recording_filter), Tree, above),
+    get(F, source, Source),
+    send(F, append_window, new(prolog_recording_location), Source, above),
     asserta(recording_view(Thread, Level, F)).
 
 unlink(F) :->
@@ -598,6 +682,9 @@ source_typed(F, Typed:'event|event_id') :->
     \+ send(F, filtering),
     (   get(F, window, prolog_recording_filter, D),
         send(D, button_typed, Typed)
+    ->  true
+    ;   get(F, window, prolog_recording_location, L),
+        send(L, button_typed, Typed)
     ->  true
     ;   send_super(F, source_typed, Typed)
     ).
@@ -768,7 +855,9 @@ show_goal(F, Description:prolog) :->
     get(F, member, stack, Tree),
     send(Tree, show_goal, Description),
     show_variables(Description, F),
-    show_source(Description.source, F),
+    Sources = #{definition:Description.definition, call:Description.call},
+    send(F, slot, sources, Sources),
+    send(F, update_source),
     (   goal_result(Description, undefined)
     ->  send(F, slot, undefined, @on)
     ;   get_dict(undefined_count, Description, _)
@@ -784,6 +873,42 @@ show_goal(F, Description:prolog) :->
     ;   send(F, slot, can_ask_next, @off)
     ),
     show_status(Description, F).
+
+show_source(F, What:[{definition,call}]) :->
+    "Show the definition or the call.  Default is the other one"::
+    (   What \== @default
+    ->  Show = What
+    ;   get(F, shown_source, Shown),
+        other_source(Shown, Show)
+    ),
+    get(F, sources, Sources),
+    (   _ = Sources.Show.get(source)
+    ->  send(F, slot, show_source, Show),
+        send(F, update_source)
+    ;   Show == call
+    ->  send(F, report, warning, 'No source for the call')
+    ;   send(F, report, warning, 'No source for the definition')
+    ).
+
+shown_source(F, Shown:{definition,call}) :<-
+    "What we show.  This may not be what the user wants"::
+    get(F, sources, Sources),
+    get(F, show_source, Show),
+    (   _ = Sources.Show.get(source)
+    ->  Shown = Show
+    ;   other_source(Show, Shown)
+    ).
+
+update_source(F) :->
+    "Show the definition or the call in the source window"::
+    get(F, sources, Sources),
+    get(F, shown_source, Shown),
+    get(F, window, prolog_recording_location, L),
+    send(L, show, Sources, Shown),
+    (   get_dict(source, Sources.Shown, Source)
+    ->  show_source(Source, F)
+    ;   show_source(none, F)
+    ).
 
 show_filter(F, Result:prolog) :->
     "Show the goals found by filter/4"::
@@ -841,8 +966,22 @@ show_source(range(File, CharA, CharZ, Style), F) =>
     send(F, show_range, File, CharA, CharZ, Style).
 show_source(line(File, Line, Style), F) =>
     send(F, show_line, File, Line, Style).
+show_source(clauses(File, Marks), F) =>
+    Marks = [mark(CharA, CharZ, Style, Head)|More],
+    send(F, show_range, File, CharA, CharZ, Style),
+    get(F, source, V),
+    forall(member(mark(A, Z, S, _), More),
+           send(V, mark_range, A, Z, S)),
+    aggregate_all(min(H), member(mark(_,_,_,H), Marks), First),
+    aggregate_all(max(Z), member(mark(_,Z,_,_), Marks), Last),
+    send(V, normalise, First, Last),    % try to show all
+    send(V, normalise, Head, CharZ),
+    send(V, normalise, CharA, CharZ).
 show_source(none, F) =>
     ignore(send(F, send_hyper, fragment, free)).
+
+other_source(definition, call).
+other_source(call, definition).
 
 show_status(Description, F), Description.message \== "" =>
     send(F, report, warning, '%s', Description.message).
@@ -1902,6 +2041,100 @@ show_residual_program(Goal, Clauses) :-
     send(B?editors, for_all, message(@arg1, caret, 0)),
     send(B, open, tab).
 
+
+                /*******************************
+                *           LOCATION           *
+                *******************************/
+
+:- pce_begin_class(source_link, text,
+                   "Click to show the definition or the call").
+
+initialise(L, What:{definition,call}, Help:char_array) :->
+    send_super(L, initialise),
+    send(L, name, What),
+    send(L, help_message, tag, Help).
+
+show(L, Label:char_array, Active:bool) :->
+    "Show the text.  If not Active, this is a link"::
+    send(L, string, Label),
+    (   Active == @on
+    ->  send(L, font, bold),
+        send(L, colour, @default),
+        send(L, underline, @off)
+    ;   send(L, font, normal),
+        send(L, colour, ui_link),
+        send(L, underline, @on)
+    ).
+
+:- pce_global(@source_link_recogniser,
+              new(click_gesture(left, '', single,
+                                message(@receiver, clicked)))).
+
+event(L, Ev:event) :->
+    (   send_super(L, event, Ev)
+    ->  true
+    ;   send(@source_link_recogniser, event, Ev)
+    ).
+
+clicked(L) :->
+    "Show what I tell"::
+    get(L, container, prolog_recording_view, View),
+    get(L, name, What),
+    send(View, show_source, What).
+
+:- pce_end_class(source_link).
+
+:- pce_begin_class(prolog_recording_location, dialog,
+                   "Tell what the source shows").
+
+class_variable(border, size, size(0,0)).
+
+initialise(D) :->
+    send_super(D, initialise),
+    send(D, gap, size(15,2)),
+    send(D, pen, 0),
+    send(D, display, source_link(definition, 'Show the definition (c)')),
+    send(D, display, source_link(call, 'Show the call (c)')),
+    get(@pce, convert, normal, font, Font),
+    get(Font, height, H),
+    send(D, ver_stretch, 0),
+    send(D, ver_shrink, 0),
+    send(D, height, H+4).
+
+show(D, Sources:prolog, Shown:{definition,call}) :->
+    "Update the text"::
+    forall(member(What, [definition,call]),
+           ( get(D, member, What, Link),
+             (   get_dict(label, Sources.What, Label)
+             ->  (   What == Shown
+                 ->  Active = @on
+                 ;   Active = @off
+                 ),
+                 send(Link, show, Label, Active),
+                 send(Link, displayed, @on)
+             ;   send(Link, displayed, @off)
+             )
+           )),
+    get(D, member, definition, Definition),
+    get(D, member, call, Call),
+    send(Definition, set, 3, 2),
+    (   get(Definition, displayed, @on)
+    ->  send(Call, set, Definition?right_side+20, 2)
+    ;   send(Call, set, 3, 2)
+    ).
+
+button_typed(D, Typed:'event|event_id') :->
+    "Handle my key"::
+    (   send(Typed, instance_of, event)
+    ->  \+ send(Typed, is_a, meta),
+        get(Typed, id, Id)
+    ;   Id = Typed
+    ),
+    Id == 0'c,
+    get(D, container, prolog_recording_view, View),
+    send(View, show_source).
+
+:- pce_end_class(prolog_recording_location).
 
                 /*******************************
                 *            VALUES            *

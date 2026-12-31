@@ -69,6 +69,11 @@ driver :- driver2.
 driver2 :- num(X), X > 2.
 driver2.
 
+graded :- grade(1, low).
+grade(X, high) :- num(X), X > 5.
+grade(X, low) :- num(X), X < 0.
+grade(_, none).
+
 many(Max) :- numlist(1, Max, List), maplist(ok, List).
 ok(_).
 
@@ -237,6 +242,70 @@ source(Text, View) :-
     ask(View, request(move(path('2')))),
     get(View, hypered, fragment, Fragment),
     get(Fragment?string, value, Text).
+
+%   For a call, show what happened to the clauses.  `c` switches to the
+%   call and back.
+
+test(definition, [ Shown == [ [ fail-'X < 0', no_match-'grade(X, high)',
+                                no_match-'grade(_, none)' ],
+                              [ fail-'grade(1, low)' ],
+                              [ fail-'X < 0', no_match-'grade(X, high)',
+                                no_match-'grade(_, none)' ]
+                            ],
+                   Labels == [ 'grade/2: 1 of 3 clauses match',
+                               'Called from graded/0' ] ]) :-
+    browse(graded, definition(Shown, Labels), _).
+
+definition([S1,S2,S3], [L1,L2], View) :-
+    ask(View, request(move(path('1')))),
+    marks(View, S1),
+    get(View, window, prolog_recording_location, D),
+    source_label(D, definition, L1),
+    source_label(D, call, L2),
+    send(View, source_typed, 0'c),
+    marks(View, S2),
+    send_link(D, call),       % already shown
+    marks(View, S2),
+    send_link(D, definition),
+    marks(View, S3).
+
+send_link(D, What) :-
+    get(D, member, What, Link),
+    send(Link, clicked).
+
+%   Marked text in the source and its style, sorted by style.
+
+marks(View, Marks) :-
+    get(View?all_hypers, find_all, @arg1?forward_name == fragment, Hypers),
+    chain_list(Hypers, List),
+    findall(Style-Text,
+            ( member(Hyper, List),
+              get(Hyper, to, Fragment),
+              get(Fragment, style, Style),
+              get(Fragment?string, value, Text)
+            ), Marks0),
+    msort(Marks0, Marks).
+
+%   The label without the location of the call.
+
+source_label(D, What, Label) :-
+    get(D, member, What, Link),
+    get(Link?string, value, Label0),
+    atomic_list_concat([Label|_], ', ', Label0).
+
+%   Proofs show the clause and built-in predicates show the call.
+
+test(definition, [ Labels == ['Clause 3 of insert/3']-['Called from insert/3'] ]) :-
+    browse(isort([4,1,2,3], _), definition_proof(Labels), _).
+
+definition_proof([L1]-[L2], View) :-
+    get(View, window, prolog_recording_location, D),
+    ask(View, request(move(path('2')))),
+    assertion(get(View, shown_source, definition)),
+    source_label(D, definition, L1),
+    ask(View, request(move(path('2.1')))),
+    assertion(get(View, shown_source, call)),
+    source_label(D, call, L2).
 
 test(value, [ Value == [1,2,3] ]) :-
     browse(isort([4,1,2,3], _), value(Value), _).

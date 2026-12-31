@@ -129,6 +129,7 @@ port(unify,      -).
 port(choice,     port_ndet).
 port(frame,      port_stack).
 port(breakpoint, port_stop).
+port(no_match,   -).
 
 style_class_variable(Port, CVName) :-
     Port \== breakpoint,
@@ -211,6 +212,8 @@ class_variable(exception_style, style*,
 class_variable(undefined_style, style*,
                style(background := debug_port_undefined),
                "Style for a goal that is undefined (WFS)").
+class_variable(no_match_style,  style*, style(colour := ui_inactive),
+               "Style for clauses that do not match the goal").
 class_variable(unify_style,     style*, style(background := debug_port_unify),
                "Style for the unify port").
 class_variable(choice_style,    style*,
@@ -372,11 +375,16 @@ show_range(V, File:'name|emacs_buffer', From:int, To:int, Style:name) :->
     "Show indicated region using Style"::
     send(V, source, File),
     send(V, caret, To),
-    new(F, fragment(V, From, To-From, Style)),
     get(V, container, prolog_execution_view, Tracer),
     ignore(send(Tracer, send_hyper, fragment, free)),
-    new(_, trace_hyper(Tracer, F, fragment, tracer)),
+    send(V, mark_range, From, To, Style),
     send(V, normalise, From, To).
+
+mark_range(V, From:int, To:int, Style:name) :->
+    "Mark another region of the current source using Style"::
+    new(F, fragment(V, From, To-From, Style)),
+    get(V, container, prolog_execution_view, Tracer),
+    new(_, trace_hyper(Tracer, F, fragment, tracer)).
 
 show_line(V, File:'name|emacs_buffer', Line:int, Style:name) :->
     "Show numbered line"::
