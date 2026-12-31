@@ -92,6 +92,7 @@
 #include <gra/link.h>
 #include <gra/listbrowser.h>
 #include <gra/markuptext.h>
+#include <txt/annotation.h>
 #include <gra/node.h>
 #include <gra/path.h>
 #include <gra/pathseg.h>
@@ -419,6 +420,9 @@ static struct class_definition classdefs[] =
 
   { NAME_fragment, NAME_visual, makeClassFragment,
     &ClassFragment, "Fragment (range) of a text_buffer" },
+
+  { NAME_annotationFragment, NAME_fragment, makeClassAnnotationFragment,
+    &ClassAnnotationFragment, "Text behind a line that is not in the text_buffer" },
 
   { NAME_frame, NAME_visual, makeClassFrame,
     &ClassFrame, "Collection of tiled windows" },

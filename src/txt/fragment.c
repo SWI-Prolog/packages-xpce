@@ -53,7 +53,7 @@ static status	normaliseFragment(Fragment f);
 	   		  : index)
 
 
-static status
+status
 initialiseFragment(Fragment f, TextBuffer tb, Int s, Int l, Name style)
 { assign(f, textbuffer, tb);
   assign(f, style, style);
@@ -71,7 +71,7 @@ initialiseFragment(Fragment f, TextBuffer tb, Int s, Int l, Name style)
   succeed;
 }
 
-static status
+status
 unlinkFragment(Fragment f)
 { if ( notNil(f->textbuffer) )
   { unlink_fragment(f);

@@ -3910,6 +3910,26 @@ r_markup_extents(const markup_spec *m, double *w, double *h)
 
 
 /**
+ * Distance from the top of the markup to the baseline of its first line.
+ */
+double
+r_markup_baseline(const markup_spec *m)
+{ cairo_t *cr = ws_font_context();
+  double baseline = 0.0;
+
+  cairo_save(cr);
+  PangoLayout *layout = markup_layout(cr, m);
+  if ( layout )
+  { baseline = P2D(pango_layout_get_baseline(layout));
+    g_object_unref(layout);
+  }
+  cairo_restore(cr);
+
+  return baseline;
+}
+
+
+/**
  * Draw the markup with its top-left corner at x,y.  Text without a
  * colour in the markup uses the current colour.
  */

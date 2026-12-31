@@ -115,6 +115,7 @@ typedef struct markup_spec
 } markup_spec;
 
 bool r_markup_extents(const markup_spec *m, double *w, double *h);
+double r_markup_baseline(const markup_spec *m);
 
 /* Canvas, see gra/canvas.c */
 void   ws_canvas_size(Canvas c, int w, int h);

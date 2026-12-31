@@ -93,6 +93,12 @@ objects.
     of undo information.
 
 
+- text_buffer<-annotations: chain*
+    The annotation_fragment objects of the text in the order in which these
+    were created.
+
+    **Defaults**: @nil (created if there is an annotation)
+
 ## Send methods {#class-text_buffer-send}
 
 - text_buffer->append: text=char_array, times=[int]

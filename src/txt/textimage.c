@@ -37,6 +37,8 @@
 #include <h/graphics.h>
 #include <h/text.h>
 #include <h/charwidth.h>
+#include <txt/annotation.h>
+#include <txt/textbuffer.h>
 #include <txt/textimage.h>
 #include <evt/event.h>
 #include <gra/colour.h>
@@ -117,6 +119,8 @@ static void	copy_line_attributes(TextLine from, TextLine to);
 static void	copy_line_chars(TextLine from, int start, TextLine to);
 static void	ascent_and_descent_graphical(Graphical gr, int *, int *);
 static void	ascent_and_descent_image(Image im, int *, int *);
+static int	line_annotations(TextImage ti, TextLine l,
+				 AnnotationFragment *found, int max);
 
 
 		/********************************
@@ -201,6 +205,7 @@ ensure_lines_screen(TextScreen s, int lines)
       new[n].changed = 0;
       new[n].start = -1;
       new[n].y = -1;
+      new[n].annotated = false;
     }
 
     if ( s->lines )
@@ -596,9 +601,12 @@ do_fill_line(TextImage ti, TextLine l, long index)
 static long
 fill_line(TextImage ti, int line, long int index, short int y)
 { TextLine l;
+  bool after_eof;
 
   ensure_lines_screen(ti->map, line+1);
   l = &ti->map->lines[line];
+					/* Lines below the text */
+  after_eof = line > 0 && (l[-1].ends_because & END_EOF);
 
   if ( l->start == index && l->changed < 0 &&
        (l->end < ti->change_start || l->start >= ti->change_end) )
@@ -613,7 +621,10 @@ fill_line(TextImage ti, int line, long int index, short int y)
   { l->y = y;
     l->changed = 0;
 
-    return do_fill_line(ti, l, index);
+    index = do_fill_line(ti, l, index);
+    l->annotated = !after_eof && line_annotations(ti, l, NULL, 1) > 0;
+
+    return index;
   } else
   { static struct text_line tmp;
     long idx;
@@ -624,6 +635,10 @@ fill_line(TextImage ti, int line, long int index, short int y)
     }
 
     idx = do_fill_line(ti, &tmp, index);
+    tmp.annotated = !after_eof && line_annotations(ti, &tmp, NULL, 1) > 0;
+    if ( l->annotated || tmp.annotated )
+      l->changed = 0;			/* We do not know what changed */
+    l->annotated    = tmp.annotated;
     l->start        = tmp.start;
     l->end          = tmp.end;
     l->ends_because = tmp.ends_because;
@@ -898,6 +913,109 @@ paint_attributes(TextImage ti, TextLine l, int from, int to, Colour c)
 }
 
 
+		 /*******************************
+		 *	   ANNOTATIONS		*
+		 *******************************/
+
+#define MAX_LINE_ANNOTATIONS 32
+#define MIN_ANNOTATION_WIDTH 3		/* Characters */
+
+/**
+ * Find the annotations to be shown behind a line, ordered by position.  If
+ * a line of the text is wrapped, annotations are behind the last part.
+ *
+ * @param found is filled with the annotations.  If NULL, only count them.
+ * @param max is the maximum number to find
+ * @return the number of annotations found
+ */
+
+static int
+line_annotations(TextImage ti, TextLine l, AnnotationFragment *found, int max)
+{ TextBuffer tb;
+  intptr_t from, to;
+  int count = 0;
+  AnnotationFragment a;
+
+  if ( !instanceOfObject(ti->text, ClassEditor) )
+    return 0;
+  tb = ((Editor)ti->text)->text_buffer;
+  if ( isNil(tb) || isNil(tb->annotations) || emptyChain(tb->annotations) )
+    return 0;
+  if ( (l->ends_because & END_WRAP) && !(l->ends_because & END_CUT) )
+    return 0;
+
+  for(from = l->start; from > 0 && fetch_textbuffer(tb, from-1) != '\n'; )
+    from--;
+  to = l->end;
+  if ( (l->ends_because & END_EOF) )
+    to++;				/* includes the end of the text */
+
+  for_chain(tb->annotations, a,
+	    { intptr_t i = annotation_index(a);
+
+	      if ( i >= from && i < to && count < max )
+	      { if ( found )
+		{ int n = count;
+
+		  for( ; n > 0 && annotation_index(found[n-1]) > i; n-- )
+		    found[n] = found[n-1];
+		  found[n] = a;
+		}
+		count++;
+	      }
+	    });
+
+  return count;
+}
+
+
+/* Paint the annotations between the end of the text and the right margin.
+ * Annotations that do not fit are cut by Pango.
+ */
+
+static void
+paint_annotations(TextImage ti, TextLine l)
+{ AnnotationFragment found[MAX_LINE_ANNOTATIONS];
+  int count;
+
+  if ( !l->annotated || l->length == 0 || !(l->ends_because & END_NL) )
+    return;				/* END_NL: there is no space */
+
+  if ( (count=line_annotations(ti, l, found, MAX_LINE_ANNOTATIONS)) > 0 )
+  { TextChar nl = &l->chars[l->length-1];
+    int right = ti->w - TXT_X_MARGIN;
+    int ex = c_width('x', nl->font);
+    double x = nl->x + 2*ex;
+
+    d_clip((int)nl->x, l->y, right-(int)nl->x, l->h);
+    for(int i=0; i<count && right-x >= MIN_ANNOTATION_WIDTH*ex; i++)
+    { AnnotationFragment a = found[i];
+      markup_spec m = { .markup = a->markup,
+			.font = isDefault(a->font) ? nl->font : a->font,
+			.width = 0.0,
+			.alignment = NAME_left,
+			.ellipsize = NAME_none };
+      double w, h;
+      Any old;
+
+      if ( !r_markup_extents(&m, &w, &h) )
+	continue;
+      if ( w > right-x )
+      { m.width = right-x;
+	m.ellipsize = NAME_end;
+      }
+      old = r_colour(isDefault(a->colour)
+		     ? getClassVariableValueObject(ti, NAME_annotationColour)
+		     : (Any)a->colour);
+      r_markup(&m, x, l->y + l->base - r_markup_baseline(&m));
+      r_colour(old);
+      x += w + 2*ex;
+    }
+    d_clip_done();
+  }
+}
+
+
 #define PutBuf(c) if ( (size_t)((char*)out-(char*)buf) < sizeof(buf) ) *out++ = (c)
 
 static void
@@ -941,6 +1059,7 @@ paint_line(TextImage ti, Area a, TextLine l, int from, int to)
   cx = (from == 0 ? pen : l->chars[from].x);
   cw = (to >= l->length ? rmargin : l->chars[to].x) - cx;
   r_clear(cx, l->y, cw, l->h);
+  bool at_end = (to >= l->length);
 
   { TextChar last = &l->chars[to-1];
 
@@ -1144,6 +1263,8 @@ paint_line(TextImage ti, Area a, TextLine l, int from, int to)
   }
 
   t_underline(NIL, 0, 0, 0, NIL);
+  if ( at_end )
+    paint_annotations(ti, l);
 }
 
 
@@ -1786,6 +1907,7 @@ copy_line_attributes(TextLine from, TextLine to)
   to->base   = from->base;
   to->length = from->length;
   to->w      = from->w;
+  to->annotated = from->annotated;
 }
 
 
@@ -2685,6 +2807,8 @@ static classvardecl rc_textImage[] =
      "Background colour for the text"),
   RC(NAME_accentColour, "colour", "ui_accent",
      "Colour of the outline if the editor or list has the focus"),
+  RC(NAME_annotationColour, "colour", "ui_placeholder",
+     "Colour for annotations behind a line"),
   RC(NAME_borderColour, "colour", "ui_separator",
      "Colour of the outline if <-elevation is not @nil"),
   RC(NAME_elevation, "elevation*", "1",
