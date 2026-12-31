@@ -1,0 +1,283 @@
+/*  Part of SWI-Prolog
+
+    Author:        Jan Wielemaker
+    E-mail:        jan@swi-prolog.org
+    WWW:           http://www.swi-prolog.org
+    Copyright (c)  2026, SWI-Prolog Solutions b.v.
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions
+    are met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in
+       the documentation and/or other materials provided with the
+       distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+    FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+    COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+    INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+    BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+    LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+    LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+    ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+    POSSIBILITY OF SUCH DAMAGE.
+*/
+
+:- module(test_recording_view, [test_recording_view/0]).
+
+/** <module> Test gddebug/1: browsing recorded goals in the GUI
+
+The goal runs in a thread, while the main thread runs the GUI and plays the
+user.
+*/
+
+:- set_prolog_flag('SDL_VIDEODRIVER', dummy).
+:- use_module(library(pce)).
+:- use_module(library(plunit)).
+:- use_module(library(apply)).
+:- use_module(library(lists)).
+:- use_module(library(gui_tracer)).
+
+test_recording_view :-
+    gui_tracer:load_recording,
+    run_tests([ recording_view
+              ]).
+
+isort([], []).
+isort([H|T], L) :- isort(T, L0), insert(H, L0, L).
+insert(X, [], [X]).
+insert(X, [H|T], [X,H|T]) :- X =< H.
+insert(X, [H|T], [H|R]) :- X > H, insert2(X, T, R).
+insert2(X, T, [X|T]).                   % bug
+
+num(1).
+num(2).
+big(X) :- num(X), X > 2.
+
+many(Max) :- numlist(1, Max, List), maplist(ok, List).
+ok(_).
+
+:- dynamic counter/1.
+
+effect(X) :- retractall(counter(_)), assertz(counter(1)), num(X), X > 1.
+
+%   browse(:Goal, :User, -Result)
+%
+%   Run gddebug(Goal) in a thread while calling call(User, View) after the
+%   window appears.  If User leaves the window open, we quit.
+
+:- meta_predicate browse(0, 1, -).
+
+browse(Goal, User, Result) :-
+    message_queue_create(Queue),
+    thread_create(run_goal(Goal, Queue), Thread),
+    call_cleanup(( view(View),
+                   call(User, View),
+                   (   object(View)
+                   ->  send(View, quit)
+                   ;   true
+                   ),
+                   wait_until(thread_peek_message(Queue, _)),
+                   thread_get_message(Queue, Result)
+                 ),
+                 ( ignore(catch(thread_signal(Thread, abort), _, true)),
+                   catch(thread_join(Thread, _), _, true),
+                   message_queue_destroy(Queue)
+                 )).
+
+run_goal(Goal, Queue) :-
+    (   catch(gddebug(Goal), Ex, true)
+    ->  (   var(Ex)
+        ->  Goal = _:Plain,
+            Result = true(Plain)
+        ;   Result = ex(Ex)
+        )
+    ;   Result = false
+    ),
+    thread_send_message(Queue, Result).
+
+view(View) :-
+    wait_until(( prolog_recording:recording_view(_, _, View),
+                 object(View),
+                 get(View, mode, wait_user)
+               )).
+
+%   ask(+View, +Message)
+%
+%   Do as if the user hits a button and wait for the result.
+
+ask(View, Message) :-
+    send(View, Message),
+    wait_until(get(View, mode, wait_user)).
+
+:- meta_predicate wait_until(0).
+
+wait_until(Goal) :-
+    get_time(Now),
+    Deadline is Now+10,
+    wait_until(Goal, Deadline).
+
+wait_until(Goal, _) :-
+    call(Goal),
+    !.
+wait_until(Goal, Deadline) :-
+    get_time(Now),
+    Now < Deadline,
+    pce_principal:pce_dispatch(-1, 0.02),
+    wait_until(Goal, Deadline).
+
+current(View, Path) :-
+    get(View, member, stack, Tree),
+    get(Tree, current, Path).
+
+%   Labels of the children of the node Path.
+
+goals(View, Path, Labels) :-
+    get(View, member, stack, Tree),
+    get(Tree, node, Path, Node),
+    get(Node?sons, map, @arg1?image?label, Chain),
+    chain_list(Chain, Strings),
+    maplist(text, Strings, Labels).
+
+text(String, Atom) :-
+    get(String, value, Text0),
+    unqualified(Text0, Atom).
+
+%   Goals have a module as this is not `user`.
+
+unqualified(Text0, Text) :-
+    atomic_list_concat(Parts, 'test_recording_view:', Text0),
+    atomic_list_concat(Parts, Text).
+
+bindings(View, Text) :-
+    get(View, member, bindings, B),
+    get(B?text_buffer?contents, value, Text0),
+    split_string(Text0, "\t\n ", "", Parts0),
+    exclude(==(""), Parts0, Parts),
+    atomic_list_concat(Parts, ' ', Text).
+
+:- begin_tests(recording_view).
+
+test(quit, [ Result == true(isort([2,1], [1,2])) ]) :-
+    browse(isort([2,1], _), true, Result).
+
+true(_).
+
+test(close, [ Result == true(isort([2,1], [1,2])) ]) :-
+    browse(isort([2,1], _), close_view, Result).
+
+close_view(View) :-
+    send(View, destroy).
+
+test(browse, [ Seen == [ top, '1', '1.1', '1.2', '1', top ]-
+                       [ 'isort([1, 2, 3], [1, 2, 3])',
+                         'insert(4, [1, 2, 3], [1, 4, 2, 3])'
+                       ]-
+                       'H = 1 T = L0 = [2, 3] L = [1, 2, 3]'
+             ]) :-
+    browse(isort([4,1,2,3], _), browse(Seen), _).
+
+browse(Paths-Goals-Bindings, View) :-
+    current(View, P1),
+    goals(View, top, Goals),
+    ask(View, down),
+    current(View, P2),
+    bindings(View, Bindings),
+    ask(View, down),
+    current(View, P3),
+    ask(View, next),
+    current(View, P4),
+    ask(View, up),
+    current(View, P5),
+    ask(View, top),
+    current(View, P6),
+    Paths = [P1,P2,P3,P4,P5,P6].
+
+test(source, [ Text == 'insert(X, [H|T], [H|R])' ]) :-
+    browse(isort([4,1,2,3], _), source(Text), _).
+
+source(Text, View) :-
+    ask(View, request(move(path('2')))),
+    get(View, hypered, fragment, Fragment),
+    get(Fragment?string, value, Text).
+
+test(value, [ Value == [1,2,3] ]) :-
+    browse(isort([4,1,2,3], _), value(Value), _).
+
+value(Value, View) :-
+    get(View, member, bindings, B),
+    get(View, thread, Thread),
+    assertion(\+ thread_self(Thread)),
+    get(B, argument_value, 2, Value).
+
+test(no_goal, [ Path-Goals == top-[] ]) :-
+    browse(num(1), no_goal(Path, Goals), _).
+
+no_goal(Path, Goals, View) :-
+    ask(View, down),
+    current(View, Path),
+    goals(View, top, Goals).
+
+test(next, [ Result-Goals ==
+             true(num(2))-['num(1)', 'num(2)'] ]) :-
+    browse(num(_), next(Goals), Result).
+
+next([G1,G2], View) :-
+    root_goal(View, G1),
+    ask(View, next_answer),
+    root_goal(View, G2).
+
+root_goal(View, Goal) :-
+    get(View, member, stack, Tree),
+    get(Tree, node, top, Node),
+    get(Node?image?label, value, Goal0),
+    unqualified(Goal0, Goal).
+
+test(failed, [ Result-Goals ==
+               false-[ 'num(_)  (2 answers)', '1>2  (failed)',
+                       '2>2  (failed)'
+                     ] ]) :-
+    browse(big(_), root_goals(Goals), Result).
+
+root_goals(Goals, View) :-
+    goals(View, top, Goals).
+
+test(more, [ Counts-Last == [101,150]-'ok(150)' ]) :-
+    browse(many(150), more(Counts, Last), _).
+
+more([C1,C2], Last, View) :-
+    ask(View, request(move(path('2')))),        % to maplist/2
+    goals(View, '2', L1),
+    length(L1, C1),
+    get(View, member, stack, Tree),
+    get(Tree, node, '2', Node),
+    get(Node?sons?tail, identifier, More),
+    send(Tree, select_node, More),
+    wait_until(get(View, mode, wait_user)),
+    goals(View, '2', L2),
+    length(L2, C2),
+    last(L2, Last).
+
+test(abort) :-
+    thread_create(gddebug(num(_)), Thread),
+    view(View),
+    thread_signal(Thread, abort),
+    wait_until(\+ object(View)),
+    thread_join(Thread, _).
+
+%   Loading the GUI must not enable the GUI tracer.
+
+test(gui_tracer, [ Flag == false ]) :-
+    browse(num(1), true, _),
+    current_prolog_flag(gui_tracer, Flag).
+
+:- end_tests(recording_view).

@@ -35,7 +35,11 @@
 */
 
 :- module(pce_prolog_tracer,
-          [ prolog_show_frame/2         % +Frame, +Options
+          [ prolog_show_frame/2,        % +Frame, +Options
+            wait_debug_action/1,        % -Action
+            subgoal_position/6,         % +GUI, +Clause, +PortOrPC, -File,
+                                        % -CharA, -CharZ
+            cluster_bindings/2          % +Bindings, -Clustered
           ]).
 :- use_module(library(pce)).
 :- use_module(library(prolog_clause)).
@@ -531,7 +535,7 @@ subgoal_position(_, ClauseRef, Port, File, CharA, CharZ) :-
     end_port(Port),
     !,
     clause_end(ClauseRef, File, CharA, CharZ).
-subgoal_position(_, ClauseRef, PC, File, CharA, CharZ) :-
+subgoal_position(GUI, ClauseRef, PC, File, CharA, CharZ) :-
     pce_clause_info(ClauseRef, File, TPos, _),
     (   '$clause_term_position'(ClauseRef, PC, List)
     ->  debug(gtrace(position), 'Term-position: for ref=~w at PC=~w: ~w',
@@ -539,14 +543,16 @@ subgoal_position(_, ClauseRef, PC, File, CharA, CharZ) :-
         (   find_subgoal(List, TPos, PosTerm)
         ->  true
         ;   PosTerm = TPos,
-            send_tracer(report(warning,
+            send_tracer(GUI,
+                        report(warning,
                                'Clause source-info could not be parsed')),
             fail
         ),
         nonvar(PosTerm),
         arg(1, PosTerm, CharA),
         arg(2, PosTerm, CharZ)
-    ;   send_tracer(report(warning,
+    ;   send_tracer(GUI,
+                    report(warning,
                            'No clause-term-position for ref=%s at PC=%s',
                            ClauseRef, PC)),
         fail
@@ -615,6 +621,15 @@ action_(Action) :-
     action(Action0, Action).
 action_(Action) :-
     send_tracer(prepare_action),
+    wait_debug_action(Action).
+
+%!  wait_debug_action(-Action) is det.
+%
+%   Wait for an action from the GUI.   Runs in the debugged thread, which
+%   must not be the thread that runs the  GUI.  Serves requests made using
+%   in_debug_thread/2 while waiting.
+
+wait_debug_action(Action) :-
     repeat,
     debug(gtrace(action), ' ---> action: wait', []),
     (   thread_self_id(Me),
@@ -921,6 +936,11 @@ frame_bindings(N, Arity, Frame, VarNames, [(Name:I)=Value|T]) :-
 frame_bindings(N, Arity, Frame, VarNames, T) :-
     I is N + 1,
     frame_bindings(I, Arity, Frame, VarNames, T).
+
+%!  cluster_bindings(+Bindings, -Clustered) is det.
+%
+%   Bindings is a list Var=Value.  Clustered is a list Vars=Value, where
+%   Vars are the variables that have the same value.
 
 cluster_bindings([], []).
 cluster_bindings([Name=Value|BR], [[Name|Names]=Value|CR]) :-

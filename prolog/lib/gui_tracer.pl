@@ -41,15 +41,24 @@
             gspy/1,                     % Start tracer and set spypoint
             gdebug/0,                   % Start tracer and debug
             gtrap/1,                    % +Error
+            gddebug/1,                  % :Goal
+            gddebug/2,                  % :Goal, +Options
             ensure_guitracer/0          % Ensure it is loaded
           ]).
 :- use_module(library(pce)).
 :- use_module(library(edinburgh)).
 :- use_module(library(prolog_debug)).
+:- autoload(library(prolog_ddebug), [ddebug/2]).
+:- autoload(library(trace/recording),
+            
+            [ navigate_recording/3, confirm_recording/1, close_recording/0
+            ]).
 
 :- set_prolog_flag(generate_debug_info, false).
 :- meta_predicate
     gtrace(0),
+    gddebug(0),
+    gddebug(0, +),
     gspy(:).
 
 /** <module> Graphical debugger utilities
@@ -159,6 +168,36 @@ finished(Reason, Det) :-
     ->  Det = true
     ;   Det = false
     ).
+
+%!  gddebug(:Goal) is nondet.
+%!  gddebug(:Goal, +Options) is nondet.
+%
+%   As ddebug/1,2, but browse the recorded goals in a window that shows the
+%   goals, the source and the variables.  As with ddebug/1, this waits for
+%   the user.  Quitting the window makes this succeed with the bindings of
+%   the answer that is being shown.
+
+gddebug(Goal) :-
+    gddebug(Goal, []).
+
+gddebug(Goal, Options) :-
+    load_recording,
+    call_cleanup(ddebug(Goal,
+                        [ navigator(navigate_recording),
+                          confirm(confirm_recording)
+                        | Options
+                        ]),
+                 close_recording).
+
+%   Loading the GUI tracer enables it.  We do not want that.
+
+load_recording :-
+    (   current_prolog_flag(gui_tracer, _)
+    ->  true
+    ;   ensure_guitracer,
+        set_prolog_flag(gui_tracer, false)
+    ),
+    in_pce_thread_sync(use_module(library(trace/recording), [])).
 
 %!  gspy(:Spec) is det.
 %
