@@ -6646,7 +6646,8 @@ rlc_caret_style(RlcData b)
 static void
 rlc_caret_area(RlcData b, Name style,
 	       double *ax, double *ay, double *aw, double *ah)
-{ text_caret_area(style, b->caret_px, b->caret_py, b->cw, b->ch, b->cb,
+{ text_caret_area(style, b->object->font,
+		  b->caret_px, b->caret_py, b->cw, b->ch, b->cb,
 		  ax, ay, aw, ah);
 }
 
@@ -7860,7 +7861,8 @@ static int
 rlc_caret_below_cell(RlcData b)
 { double ax, ay, aw, ah;
 
-  text_caret_area(rlc_caret_style(b), 0, 0, b->cw, b->ch, b->cb,
+  text_caret_area(rlc_caret_style(b), b->object->font,
+		  0, 0, b->cw, b->ch, b->cb,
 		  &ax, &ay, &aw, &ah);
   double below = ay + ah - b->ch;
   int px = (int)below;

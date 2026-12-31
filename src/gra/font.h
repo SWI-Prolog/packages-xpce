@@ -47,6 +47,7 @@ COMMON(Int)	getAdvanceFont(FontObj f, CharArray txt);
 COMMON(Int)	getExFont(FontObj f);
 COMMON(Int)	getAvgCharWidthFont(FontObj f);
 COMMON(Int)	getHeightFont(FontObj f);
+COMMON(double)	scaledPointsFont(FontObj f);
 COMMON(Int)	getAscentFont(FontObj f);
 COMMON(Int)	getDescentFont(FontObj f);
 COMMON(BoolObj)	getFixedWidthFont(FontObj f);

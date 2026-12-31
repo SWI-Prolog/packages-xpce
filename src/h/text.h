@@ -183,6 +183,7 @@ End;
 NewClass(text_cursor)
   ABSTRACT_GRAPHICAL			/* Abstract class graphical */
   Name		style;			/* Block, arrow, bitmap */
+  FontObj	font;			/* Font for style and size */
   Image		image;			/* If there is an image; this is it */
   Point		hot_spot;		/* Hot spot of the bitmap image */
 End;

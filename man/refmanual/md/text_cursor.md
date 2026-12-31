@@ -42,7 +42,9 @@ The only interesting behaviour to the application programmer is:
     does not have the keyboard focus.
 
 - text_cursor.height: int = 11
-    Size of the caret if <-style is `xpce`.
+    Size of the caret if <-style is `xpce`, for a font of 14 points,
+    the default size of the font `tt`.  The caret scales with the
+    point size of the font and with `font.scale`.
 
 
 ## Instance variables {#class-text_cursor-instvars}
@@ -50,6 +52,10 @@ The only interesting behaviour to the application programmer is:
 - text_cursor<-active: bool
     Indicate whether or not typing will affect this caret.  The visual
     feedback depends on the <-style.
+
+- text_cursor<-font: font*
+    Font that defines the <-style and the size of the `xpce` style
+    caret.  Set using ->font.
 
 - text_cursor<-hot_spot: point*
     When <->style is `image`; this point describes how the image object is
@@ -89,7 +95,7 @@ The only interesting behaviour to the application programmer is:
 - text_cursor->font: font
     Set the <-style from text_cursor.fixed_font_style or
     text_cursor.proportional_font_style, depending on
-    `font <-fixed_width`, and the initial size of the caret.
+    `font <-fixed_width`, and the size of the caret.
     If the <-style is `image`, it is not changed.
 
 - text_cursor->active: bool

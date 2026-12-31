@@ -61,6 +61,27 @@ area(Style, area(X,Y,W,H)) :-
     get(C, area, area(X,Y,W,H)),
     free(C).
 
+%   xpce_width(+Font, -Width)
+%
+%   Width of a caret with style `xpce` for Font.
+
+xpce_width(Font, W) :-
+    new(C, text_cursor(Font)),
+    send(C, style, xpce),
+    send(C, set, 10, 20, 8, 16, 12),
+    get(C, width, W),
+    free(C).
+
+%   font_scale(-Old, +New)
+%
+%   Set the class variable font.scale and reload the fonts.
+
+font_scale(Old, New) :-
+    get(class(font), class_variable, scale, CV),
+    get(CV, value, Old),
+    send(CV, value, New),
+    send(@display_manager, fonts_changed).
+
 %   caret_width(+Text, +Caret, -Width)
 %
 %   Width of a block caret at Caret in an editor holding Text in a
@@ -88,6 +109,18 @@ test(underline, A == area(10, 33, 8, 2)) :-
     area(underline, A).
 test(xpce, A == area(4.5, 31, 11, 11)) :-
     area(xpce, A).
+test(xpce_scales_with_the_font, Ratio =:= 1.5) :-
+    xpce_width(font(mono, normal, 14), W1),
+    xpce_width(font(mono, normal, 21), W2),
+    Ratio is W2/W1.
+test(xpce_scales_with_font_scale,
+     [ setup(font_scale(Old, 1.0)),
+       cleanup(font_scale(_, Old)),
+       W1-W2 =@= 11-16.5
+     ]) :-
+    xpce_width(font(mono, normal, 14), W1),
+    font_scale(_, 1.5),
+    xpce_width(font(mono, normal, 14), W2).
 test(image_needs_an_image, error(_)) :-
     new(C, text_cursor),
     send(C, style, image).

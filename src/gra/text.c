@@ -452,7 +452,7 @@ repaintText(TextObj t, int x, int y, int w, int h)
     Name style = text_caret_style(f);
     double ax, ay, aw, ah;
 
-    text_caret_area(style,
+    text_caret_area(style, f,
 		    valNum(t->x_caret) + x - b, valNum(t->y_caret) + y - b,
 		    valNum(getExFont(f)), valNum(getHeightFont(f)),
 		    valNum(getAscentFont(f)),

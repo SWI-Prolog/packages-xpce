@@ -100,6 +100,14 @@ ws_reset_font_scale(void)
   }
 }
 
+/* The scale used for the current fonts
+ */
+
+double
+ws_font_scale(void)
+{ return font_scale;
+}
+
 #define TRUST_PANGO_METRICS 0
 
 static void
