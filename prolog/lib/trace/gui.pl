@@ -377,9 +377,9 @@ run_pce(Goal, Vars, Caller, Id) :-
 in_debug_thread(Object, Goal) :-
     object(Object),
     !,
-    get(Object, container, prolog_debugger, Frame),  % not <-frame: that
-    get(Frame, thread, Thread),                      % is a window of the
-                                                     % IDE now
+    get(Object, container, prolog_execution_view, View), % not <-frame:
+    get(View, thread, Thread),                  % that is a window of the
+                                                % IDE now
     in_debug_thread(Thread, Goal).
 in_debug_thread(Thread, Goal) :-
     thread_self_id(Thread),
@@ -459,22 +459,27 @@ It used to be a frame of its own, holding the buttons, the bindings, the
 call stack, the source and a reporter under a menu bar.  It is a
 `tool_pane' now -- see library(pane_frame) -- so it sits in a tab of a
 window of the IDE beside the terminal running the goal, and its menu goes
-on the bar of that window.  There is one per traced thread and break
-level, as there always was.
+on the bar of that window.
+
+What it takes to look at execution is in `prolog_execution_view': the four
+windows, the menu, waiting for the user and talking to the thread that is
+debugged.  A subclass says what the execution is.  `prolog_debugger' is
+the live tracer.  A subclass must define
+
+  - <-create_buttons and <-create_navigator to make the windows that
+    differ.  The navigator is where the user selects a goal.  It is the
+    member `stack' and must define ->clear, ->up and ->down.
+  - ->quit, called if the user wants to close me while the thread is
+    waiting.
+  - ->refresh_bindings and ->copy_goal, used from the menu.
 */
 
-:- pce_begin_class(prolog_debugger, tool_pane,
-                   "Toplevel driver for the debugger").
-
-class_variable(pane_icon, name*, 'ide/tools/debugger.svg',
-               "Image shown on my tab").
+:- pce_begin_class(prolog_execution_view, tool_pane,
+                   "Show goals, bindings and source of a thread").
 
 variable(source,        any,            both, "Source view").
 variable(break_level,   int,            get,  "Break-level I'm associated to").
 variable(thread,        'int|name*',    get,  "Associated thread").
-variable(trap_frame,    int*,           get,  "Last trapped frame").
-variable(trap_port,     name*,          get,  "Last trapped port").
-variable(current_frame, int*,           both, "The most recent frame").
 variable(quitted,       bool := @off,   both, "Asked to quit").
 variable(mode,          name := created,get,  "Current mode").
 variable(return_value,  any*,           both, "Action the user picked").
@@ -482,50 +487,37 @@ variable(return_value,  any*,           both, "Action the user picked").
 running_in_pce_thread :-
     pce_thread(Pce), thread_self_id(Pce).
 
-initialise(F, Level:int, Thread:'int|name') :->
+initialise(F, Name:name, Level:int, Thread:'int|name') :->
+    "Create for thread and break level"::
     assertion(running_in_pce_thread),
     send(F, slot, break_level, Level),
     send(F, slot, thread, Thread),
-    send_super(F, initialise, debugger),
-    send(F, append_window, new(D, prolog_button_dialog)),
+    send_super(F, initialise, Name),
+    get(F, create_buttons, D),
+    send(F, append_window, D),
     send(D, name, buttons),
 
-    %  The bindings and the stack are paired before either is taken in,
-    %  so that they share a row and the source goes across the bottom
+    %  The bindings and the navigator are paired before either is taken
+    %  in, so that they share a row and the source goes across the bottom
     %  rather than under the bindings alone.
 
     new(V, prolog_bindings_view),
     send(V, label, 'Bindings'),
     send(V, name, bindings),
-    send(new(S, prolog_stack_view), right, V),
+    get(F, create_navigator, S),
+    send(S, name, stack),
+    send(S, right, V),
     send(V, below, D),
     send(new(Src, prolog_source_view), below, V),
-    send(F, source, Src),
-    send(S, label, 'Call Stack'),
-    send(S, name, stack),
-    ignore(send(F, frame_finished, 0)),     % FR_WATCHED issue
-    asserta(gui(Thread, Level, F)).
+    send(F, source, Src).
 
 unlink(F) :->
-    retractall(gui(_, _, F)),
     clear_clause_info_cache,        % safety first
     send_super(F, unlink).
 
                  /*******************************
                  *             PANE             *
                  *******************************/
-
-pane_label(F, Label:name) :<-
-    "What my tab is called"::
-    get(F, thread, Thread),
-    (   Thread == main
-    ->  Label = 'Debugger'
-    ;   get(string('Debugger [%s]', Thread), value, Label)
-    ).
-
-menu_bar_key(_F, Key:name) :<-
-    "Every debugger asks for the same menu bar"::
-    Key = debugger.
 
 %       Where I go the first time I am shown.  A debugger belongs to a
 %       thread, so the window I am put in is the one that thread is
@@ -623,21 +615,6 @@ return_action(F, Result:any) :->
                  *            ACTIONS           *
                  *******************************/
 
-quit(F) :->
-    "User initiated quit"::
-    (   (   get(F, mode, thread_finished)
-        ;   get(F, mode, query_finished)
-        ;   get(F, mode, aborted)
-        ;   get(F, mode, replied)
-        )
-    ->  send(F, destroy)
-    ;   get(F, tracer_quitted, Action),
-        (   Action == cancel
-        ->  true
-        ;   send(F, return, Action)
-        )
-    ).
-
 %       My tab is named after the thread I trace -- see <-pane_label --
 %       and the window I am in makes its title out of that, so there is
 %       nothing to put a label on.
@@ -646,11 +623,6 @@ label(_F, _Label:char_array) :->
     "The tab says which thread I trace"::
     true.
 
-clear_stack_window(F) :->
-    "Clear the stack window"::
-    get(F, member, stack, StackView),
-    send(StackView, clear).
-
 clear(F, Content:[bool]) :->
     "Deactivate all views"::
     ignore(send(F, send_hyper, fragment, free)),
@@ -658,7 +630,6 @@ clear(F, Content:[bool]) :->
     send(StackView, clear),
     get(F, member, bindings, BindingView),
     send(BindingView, clear, Content).
-
 
 %       One popup of my own on the bar of the window I am in.  Its four
 %       menus were named tool, edit, view and compile, which are names an
@@ -713,25 +684,6 @@ help(_) :->
     "Show window with help-text"::
     send(@helper, give_help, pltracer, main).
 
-show_frame(GUI, Frame:int, PC:prolog) :->
-    "Show the variables of this frame"::
-    (   get(GUI, trap_frame, Frame)         % the initial trapped port
-    ->  get(GUI, trap_port, Style)
-    ;   PC = choice(_)                      % A choice-point
-    ->  Style = choice
-    ;   Style = frame                       % Somewhere up the stack
-    ),
-    prolog_show_frame(Frame, [ gui(GUI), pc(PC),
-                               source, bindings,
-                               style(Style)
-                             ]).
-
-show_stack(GUI, CallFrames:prolog, ChoiceFrames:prolog) :->
-    "Show the stack and choicepoints"::
-    get(GUI, member, stack, StackWindow),
-    send(StackWindow, clear),
-    display_stack(StackWindow, CallFrames, ChoiceFrames).
-
 show_threads(_GUI) :->
     "Open Thread monitor"::
     prolog_ide(thread_monitor).
@@ -762,24 +714,6 @@ portraying_text(Bool) :-
     !,
     set_portray_text(enabled, Bool, Bool).
 portraying_text(false).
-
-trapped_location(GUI, StartFrame:int, Frame:int, Port:name) :->
-    "The last trapped location"::
-    send(GUI, slot, trap_frame, Frame),
-    send(GUI, slot, trap_port, Port),
-    send(GUI, current_frame, StartFrame).
-
-refresh_bindings(GUI) :->
-    "Refresch the binding view after changing parameters"::
-    (   get(GUI, member, bindings, Bindings),
-        get(Bindings, prolog_frame, Frame),
-        Frame \== @nil
-    ->  prolog_show_frame(Frame, [ gui(GUI),
-                                   bindings
-                                 ])
-    ;   true
-    ).
-
 
                  /*******************************
                  *            EVENT             *
@@ -840,6 +774,220 @@ return(Frame, Result:any) :->
     ;   send(Frame, report, warning, 'Not waiting')
     ).
 
+                 /*******************************
+                 *  ACTIONS OF THE SOURCE VIEW  *
+                 *******************************/
+
+:- pce_group(actions).
+
+edit(F) :->
+    "(Toggle) Edit-mode of source-window"::
+    send(F?source, edit).
+
+breakpoints(_F) :->
+    "Edit spy/break/trace-points"::
+    prolog_ide(open_debug_status).
+
+exceptions(_F) :->
+    "Edit exceptions"::
+    prolog_ide(open_exceptions).
+
+make(_) :->
+    "Run Prolog make"::
+    (   object(@emacs)
+    ->  send(@emacs, save_some_buffers)
+    ;   true
+    ),
+    make.
+
+browse(_F) :->
+    "Provides overview for edit/spy/break"::
+    prolog_ide(open_navigator).
+
+stop_at(F) :->
+    "Set stop at caret"::
+    get(F, source, SourceWindow),
+    send(SourceWindow, stop_at).
+
+up(F) :->
+    "Select child frame"::
+    get(F, member, stack, Stack),
+    send(Stack, up).
+
+down(F) :->
+    "Select parent frame"::
+    get(F, member, stack, Stack),
+    send(Stack, down).
+
+details(F) :->
+    "Show (variable) details"::
+    get(F, member, bindings, Bindings),
+    send(Bindings, details).
+
+query(F) :->
+    "Enter and run a query"::
+    send(F, check_console),
+    send(F, report, status,
+         'Started toplevel in console.  Type Control-D to resume debugging'),
+    in_debug_thread(F, prolog),
+    send(F, report, status,
+         'Toplevel has terminated; resuming debugger').
+
+check_console(F) :->
+    "See whether the debugged thread has a console"::
+    (   in_debug_thread(F, thread_has_console)
+    ->  true
+    ;   send(@display, inform, F, "GUI Tracer",
+             'The debugged thread is not attached to a console.\n\c
+                  Cannot run an interactive session in the debuggee.'),
+        fail
+    ).
+
+terminal(F) :->
+    "Open a new terminal in a low pane below the debugger"::
+    get(F, frame, Window),
+    send(@prolog_ide, new_terminal, Window, below, @default, F, 0.25).
+
+:- pce_group(delegate).
+
+file(F, File:'name|emacs_buffer*') :->
+    "Attach to indicated file"::
+    send(F?source, source, File).
+
+show_range(F, File:'name|text_buffer', From:int, To:int, Style:name) :->
+    "Show indicated region using Style"::
+    send(F?source, show_range, File, From, To, Style).
+
+show_line(F, File:'name|text_buffer', Line:int, Style:name) :->
+    "Show numbered line"::
+    send(F?source, show_line, File, Line, Style).
+
+listing(F, Module:name, Predicate:name, Arity:int) :->
+    "List the specified predicate"::
+    send(F?source, listing, Module, Predicate, Arity).
+
+mode(F, Mode:name) :->
+    "Switch modes"::
+    send(F, slot, mode, Mode),
+    (   get(F, member, buttons, D)
+    ->  (   Mode == wait_user
+        ->  send(D, running, @off)
+        ;   send(D, running, @on)
+        )
+    ;   true
+    ).
+
+:- pce_end_class(prolog_execution_view).
+
+
+/* The live tracer.  There is one per traced thread and break level.
+*/
+
+:- pce_begin_class(prolog_debugger, prolog_execution_view,
+                   "Toplevel driver for the debugger").
+
+class_variable(pane_icon, name*, 'ide/tools/debugger.svg',
+               "Image shown on my tab").
+
+variable(trap_frame,    int*,           get,  "Last trapped frame").
+variable(trap_port,     name*,          get,  "Last trapped port").
+variable(current_frame, int*,           both, "The most recent frame").
+
+initialise(F, Level:int, Thread:'int|name') :->
+    send_super(F, initialise, debugger, Level, Thread),
+    ignore(send(F, frame_finished, 0)),     % FR_WATCHED issue
+    asserta(gui(Thread, Level, F)).
+
+create_buttons(_F, D:prolog_button_dialog) :<-
+    "The buttons that control execution"::
+    new(D, prolog_button_dialog).
+
+create_navigator(_F, S:prolog_stack_view) :<-
+    "The goals to select from are the call stack"::
+    new(S, prolog_stack_view),
+    send(S, label, 'Call Stack').
+
+unlink(F) :->
+    retractall(gui(_, _, F)),
+    send_super(F, unlink).
+
+                 /*******************************
+                 *             PANE             *
+                 *******************************/
+
+pane_label(F, Label:name) :<-
+    "What my tab is called"::
+    get(F, thread, Thread),
+    (   Thread == main
+    ->  Label = 'Debugger'
+    ;   get(string('Debugger [%s]', Thread), value, Label)
+    ).
+
+menu_bar_key(_F, Key:name) :<-
+    "Every debugger asks for the same menu bar"::
+    Key = debugger.
+
+                 /*******************************
+                 *            ACTIONS           *
+                 *******************************/
+
+quit(F) :->
+    "User initiated quit"::
+    (   (   get(F, mode, thread_finished)
+        ;   get(F, mode, query_finished)
+        ;   get(F, mode, aborted)
+        ;   get(F, mode, replied)
+        )
+    ->  send(F, destroy)
+    ;   get(F, tracer_quitted, Action),
+        (   Action == cancel
+        ->  true
+        ;   send(F, return, Action)
+        )
+    ).
+
+clear_stack_window(F) :->
+    "Clear the stack window"::
+    get(F, member, stack, StackView),
+    send(StackView, clear).
+
+show_frame(GUI, Frame:int, PC:prolog) :->
+    "Show the variables of this frame"::
+    (   get(GUI, trap_frame, Frame)         % the initial trapped port
+    ->  get(GUI, trap_port, Style)
+    ;   PC = choice(_)                      % A choice-point
+    ->  Style = choice
+    ;   Style = frame                       % Somewhere up the stack
+    ),
+    prolog_show_frame(Frame, [ gui(GUI), pc(PC),
+                               source, bindings,
+                               style(Style)
+                             ]).
+
+show_stack(GUI, CallFrames:prolog, ChoiceFrames:prolog) :->
+    "Show the stack and choicepoints"::
+    get(GUI, member, stack, StackWindow),
+    send(StackWindow, clear),
+    display_stack(StackWindow, CallFrames, ChoiceFrames).
+
+trapped_location(GUI, StartFrame:int, Frame:int, Port:name) :->
+    "The last trapped location"::
+    send(GUI, slot, trap_frame, Frame),
+    send(GUI, slot, trap_port, Port),
+    send(GUI, current_frame, StartFrame).
+
+refresh_bindings(GUI) :->
+    "Refresch the binding view after changing parameters"::
+    (   get(GUI, member, bindings, Bindings),
+        get(Bindings, prolog_frame, Frame),
+        Frame \== @nil
+    ->  prolog_show_frame(Frame, [ gui(GUI),
+                                   bindings
+                                 ])
+    ;   true
+    ).
+
+
 %!  tracer_quitted(+Thread, -Action) is semidet.
 %
 %   Ask the user what to  do  after   a  user-initiated  quit of the
@@ -892,26 +1040,6 @@ selected_frame(F, Frame:int) :<-
 
 :- pce_group(actions).
 
-edit(F) :->
-    "(Toggle) Edit-mode of source-window"::
-    send(F?source, edit).
-
-breakpoints(_F) :->
-    "Edit spy/break/trace-points"::
-    prolog_ide(open_debug_status).
-
-exceptions(_F) :->
-    "Edit exceptions"::
-    prolog_ide(open_exceptions).
-
-make(_) :->
-    "Run Prolog make"::
-    (   object(@emacs)
-    ->  send(@emacs, save_some_buffers)
-    ;   true
-    ),
-    make.
-
 goal(F, Goal:prolog) :<-
     "Return qualitied term for selected frame"::
     get(F, selected_frame, Frame),
@@ -943,30 +1071,6 @@ nostop_or_spy(F) :->
              'No selected break or current spy-point')
     ).
 
-browse(_F) :->
-    "Provides overview for edit/spy/break"::
-    prolog_ide(open_navigator).
-
-stop_at(F) :->
-    "Set stop at caret"::
-    get(F, source, SourceWindow),
-    send(SourceWindow, stop_at).
-
-up(F) :->
-    "Select child frame"::
-    get(F, member, stack, Stack),
-    send(Stack, up).
-
-down(F) :->
-    "Select parent frame"::
-    get(F, member, stack, Stack),
-    send(Stack, down).
-
-details(F) :->
-    "Show (variable) details"::
-    get(F, member, bindings, Bindings),
-    send(Bindings, details).
-
 nodebug(F) :->
     "User hit n(odebug)"::
     (   setting(auto_close, true)
@@ -988,30 +1092,6 @@ interrupt(F) :->
     get(F, thread, Thread),
     thread_signal(Thread, trace).
 
-query(F) :->
-    "Enter and run a query"::
-    send(F, check_console),
-    send(F, report, status,
-         'Started toplevel in console.  Type Control-D to resume debugging'),
-    in_debug_thread(F, prolog),
-    send(F, report, status,
-         'Toplevel has terminated; resuming debugger').
-
-check_console(F) :->
-    "See whether the debugged thread has a console"::
-    (   in_debug_thread(F, thread_has_console)
-    ->  true
-    ;   send(@display, inform, F, "GUI Tracer",
-             'The debugged thread is not attached to a console.\n\c
-                  Cannot run an interactive session in the debuggee.'),
-        fail
-    ).
-
-terminal(F) :->
-    "Open a new terminal in a low pane below the debugger"::
-    get(F, frame, Window),
-    send(@prolog_ide, new_terminal, Window, below, @default, F, 0.25).
-
 copy_goal(F) :->
     "Copy the current goal into the copy-buffer"::
     get(F, selected_frame, Frame),
@@ -1030,24 +1110,6 @@ copy_goal(F) :->
     ),
     format(atom(PIA), '~q', [PI]),
     send(F, report, inform, 'Copied goal (%s) to clipboard', PIA).
-
-:- pce_group(delegate).
-
-file(F, File:'name|emacs_buffer*') :->
-    "Attach to indicated file"::
-    send(F?source, source, File).
-
-show_range(F, File:'name|text_buffer', From:int, To:int, Style:name) :->
-    "Show indicated region using Style"::
-    send(F?source, show_range, File, From, To, Style).
-
-show_line(F, File:'name|text_buffer', Line:int, Style:name) :->
-    "Show numbered line"::
-    send(F?source, show_line, File, Line, Style).
-
-listing(F, Module:name, Predicate:name, Arity:int) :->
-    "List the specified predicate"::
-    send(F?source, listing, Module, Predicate, Arity).
 
 /* NOTE: lazy creation of this message interferes with call_cleanup/2 used
    by findall/3 from XPCE's lazy  method   binder.  Therefore  we make a
@@ -1089,17 +1151,6 @@ query_finished(F, Message:char_array) :->
     send(F, clear),
     send(F, mode, query_finished),
     send(F, report, status, Message).
-
-mode(F, Mode:name) :->
-    "Switch modes"::
-    send(F, slot, mode, Mode),
-    (   get(F, member, buttons, D)
-    ->  (   Mode == wait_user
-        ->  send(D, running, @off)
-        ;   send(D, running, @on)
-        )
-    ;   true
-    ).
 
 :- pce_end_class(prolog_debugger).
 
@@ -1180,6 +1231,12 @@ key_name(32,  space) :- !.
 key_name(C, A) :-
     char_code(A, C).
 
+button_specs(_D, Specs:prolog) :<-
+    "List of button(Action, Keys, Image, Balloon) to show"::
+    findall(button(Action, Keys, Image, Balloon),
+            button(Action, Keys, Image, Balloon),
+            Specs).
+
 initialise(D) :->
     send_super(D, initialise),
     send(D, pen, 0),
@@ -1187,7 +1244,8 @@ initialise(D) :->
     send(D, append, new(TB, tool_bar)),  % every button carries its own
                                         % message; there is no client to
                                         % fall back on
-    (   button(Action, KeyString, Image, Balloon0),
+    get(D, button_specs, Specs),
+    (   member(button(Action, KeyString, Image, Balloon0), Specs),
         file_name_extension(Resource, _, Image),
         string_codes(KeyString, Keys),
         (   Action == gap
@@ -1207,9 +1265,9 @@ initialise(D) :->
     ).
 
 make_message(+Action, Action, D,
-             message(?(D, container, prolog_debugger), Action)) :- !.
+             message(?(D, container, prolog_execution_view), Action)) :- !.
 make_message(Action,  Action, D,
-             message(?(D, container, prolog_debugger), return, Action)).
+             message(?(D, container, prolog_execution_view), return, Action)).
 %       Not `message(D, return, Action)': a dialog hands ->return to its
 %       <-frame, which was the debugger while the debugger was a frame.
 %       It is a window of the IDE now, and its ->return would end the
