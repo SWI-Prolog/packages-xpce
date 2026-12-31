@@ -2695,10 +2695,15 @@ xref_source_id(M, SourceId:any) :<-
 %!  xref_source_id(+TextBuffer, -SourceID) is det.
 %
 %   Find the object we need  to   examine  for cross-referencing. If
-%   this is an included file, this is the corresponding main file.
+%   this is an included file, this is the corresponding main file.  If
+%   the buffer has no file, e.g., a listing, it is the buffer itself.
 
 xref_source_id(TB, SourceId) :-
-    get(TB, file, File), File \== @nil,
+    get(TB, file, @nil),
+    !,
+    SourceId = TB.
+xref_source_id(TB, SourceId) :-
+    get(TB, file, File),
     get(File, absolute_path, Path0),
     absolute_file_name(Path0, Path),
     master_load_file(Path, [], Master),

@@ -69,7 +69,7 @@ prolog:xref_source_identifier(Object, Object) :-
 
 prolog:xref_source_directory(SourceId, Dir) :-
     xref_source_object(SourceId, Obj),
-    catch(get(Obj?file, absolute_path, Path), _, fail),
+    object_path(Obj, Path),
     file_directory_name(Path, Dir).
 
 %!  prolog:xref_open_source(+Source, -Stream)
@@ -79,10 +79,21 @@ prolog:xref_source_directory(SourceId, Dir) :-
 prolog:xref_open_source(SourceId, Stream) :-
     xref_source_object(SourceId, Obj),
     pce_open(Obj, read, Stream),
-    (   catch(get(Obj?file, absolute_path, Path), _, fail)
+    (   object_path(Obj, Path)
     ->  set_stream(Stream, file_name(Path))
     ;   true
     ).
+
+%!  object_path(+Object, -Path) is semidet.
+%
+%   Path is the file of Object.  Fails if Object has no <-file or this is
+%   @nil, such as for a buffer that holds a listing.
+
+object_path(Obj, Path) :-
+    send(Obj, has_get_method, file),
+    get(Obj, file, File),
+    File \== @nil,
+    get(File, absolute_path, Path).
 
 %!  xref_source_object(+SourceId, -Object) is semidet.
 %
