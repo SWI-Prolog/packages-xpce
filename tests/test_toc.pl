@@ -104,4 +104,34 @@ test(restrict_scroll, [ [Left, RightOK] == [0, true] ]) :-
     (   X+VW =< BR + 1, X > 0 -> RightOK = true ; RightOK = X+VW-BR ),
     send(F, destroy).
 
+%   Clearing the window deletes the nodes, so the window can be redrawn
+%   before it gets a new root.
+
+test(clear, [ [Root,Size] == [@nil,0] ]) :-
+    toc_window(W, B),
+    get(B, device, P),
+    send(W, compute),
+    send(W, clear),
+    send(W, compute),
+    get(W, tree, Tree),
+    get(Tree, root, Root),
+    get(Tree?nodes, size, Size),
+    send(P, free),
+    send(W, free).
+test(refill, [ Ids == [root,son] ]) :-
+    toc_window(W, B),
+    get(B, device, P),
+    send(W, clear),
+    send(W, compute),
+    send(W, root, toc_folder(root, root)),
+    send(W, son, root, toc_file(son, son)),
+    send(W, compute),
+    get(W?tree, root, Root),
+    get(Root?sons, head, Son),
+    get(Root, identifier, Id1),
+    get(Son, identifier, Id2),
+    Ids = [Id1,Id2],
+    send(P, free),
+    send(W, free).
+
 :- end_tests(toc).
