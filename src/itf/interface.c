@@ -296,6 +296,15 @@ typedef struct pce_delayed
 
 static pce_delayed *delayed_host_refs;
 
+#ifdef _MSC_VER
+#include <intrin.h>
+#define CAS_PTR(at, from, to) \
+	(_InterlockedCompareExchangePointer((void*volatile*)(at), to, from) == \
+	 (void*)(from))
+#else
+#define CAS_PTR(at, from, to) __sync_bool_compare_and_swap(at, from, to)
+#endif
+
 void
 pceAddHostReference(PceObject obj)
 { if ( isObject(obj) )
@@ -317,7 +326,7 @@ pceDelHostReferenceDelayed(PceObject obj)
     do
     { old     = delayed_host_refs;
       d->next = old;
-    } while( !__sync_bool_compare_and_swap(&delayed_host_refs, old, d) );
+    } while( !CAS_PTR(&delayed_host_refs, old, d) );
   }
 }
 
@@ -339,7 +348,7 @@ pceDrainHostReferences(void)
   }
 
   if ( !(d=delayed_host_refs) ||
-       !__sync_bool_compare_and_swap(&delayed_host_refs, d, NULL) )
+       !CAS_PTR(&delayed_host_refs, d, NULL) )
     return;
 
   draining = true;
