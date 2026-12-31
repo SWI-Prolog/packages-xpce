@@ -46,6 +46,7 @@
                    debug_port_redo      = yellow,
                    debug_port_fail      = '#ff8080',
                    debug_port_exception = magenta,
+                   debug_port_undefined = '#ffcc80',
                    debug_port_unify     = sky_blue,
                    debug_port_choice    = yellow,
                    debug_port_frame     = '#d6dc5e'
@@ -75,6 +76,7 @@ resource(port_exit,   image, image('port_exit.svg')).
 resource(port_redo,   image, image('port_redo.svg')).
 resource(port_fail,   image, image('port_fail.svg')).
 resource(port_except, image, image('port_except.svg')).
+resource(undefined,   image, image('undefined.svg')).
 resource(port_ndet,   image, image('ndet.svg')).
 resource(port_stack,  image, image('stack.svg')).
 resource(port_stop,   image, image('stop.svg')).
@@ -122,6 +124,7 @@ port(exit,       port_exit).
 port(redo,       port_redo).
 port(fail,       port_fail).
 port(exception,  port_except).
+port(undefined,  undefined).
 port(unify,      -).
 port(choice,     port_ndet).
 port(frame,      port_stack).
@@ -205,6 +208,9 @@ class_variable(fail_style,      style*, style(background := debug_port_fail),
 class_variable(exception_style, style*,
                style(background := debug_port_exception),
                "Style for the exception port").
+class_variable(undefined_style, style*,
+               style(background := debug_port_undefined),
+               "Style for a goal that is undefined (WFS)").
 class_variable(unify_style,     style*, style(background := debug_port_unify),
                "Style for the unify port").
 class_variable(choice_style,    style*,

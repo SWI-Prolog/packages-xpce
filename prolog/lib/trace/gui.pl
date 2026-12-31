@@ -1181,7 +1181,8 @@ pce_preferences:preferences(prolog_debugger,
                               ],
       prolog_bindings_view  - [ font, background_inactive ],
       prolog_source_view    - [ call_style, exit_style, redo_style,
-                                fail_style, exception_style, unify_style,
+                                fail_style, exception_style,
+                                undefined_style, unify_style,
                                 break_style, choice_style, frame_style
                               ]
     ]).

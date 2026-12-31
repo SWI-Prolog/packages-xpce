@@ -281,7 +281,7 @@ description(State, View, Description) :-
                   max_answers(1),
                   max_depth(6)
                 ]),
-    node_source(Node, View, Source),
+    node_source(Node, Description0, View, Source),
     node_variables(Node, Variables),
     Description = Description0.put(#{ source:Source,
                                       variables:Variables,
@@ -292,8 +292,8 @@ description(State, View, Description) :-
 %   For a proof or answer, show the clause that was used.  Otherwise, show
 %   the call.
 
-node_source(Node, View, Source) :-
-    node_style(Node, Style),
+node_source(Node, Description, View, Source) :-
+    node_style(Description, Style),
     (   dd_clause(Node, Clause),
         clause_range(View, Clause, unify, File, CharA, CharZ)
     ->  Source = range(File, CharA, CharZ, Style)
@@ -311,17 +311,14 @@ clause_range(View, Clause, PC, File, CharA, CharZ) :-
     integer(CharA),
     integer(CharZ).
 
-node_style(Node, Style) :-
-    (   dd_kind(Node, call)
-    ->  dd_property(Node, status(Status)),
-        dd_property(Node, answer_count(Count)),
-        call_style(Status, Count, Style)
-    ;   Style = exit
-    ).
+node_style(Description, Style) :-
+    goal_result(Description, Result),
+    result_style(Result, Style).
 
-call_style(raised, _, Style) => Style = exception.
-call_style(_, 0, Style)      => Style = fail.
-call_style(_, _, Style)      => Style = exit.
+result_style(true,      exit).
+result_style(failed,    fail).
+result_style(raised,    exception).
+result_style(undefined, undefined).
 
 %   Variables of the clause or, if there is no clause, the arguments.  We
 %   get the value of large terms if the user asks for details.
@@ -658,6 +655,11 @@ resource(goal_failed,    image, image('port_fail.svg')).
 resource(goal_raised,    image, image('port_except.svg')).
 resource(goal_undefined, image, image('undefined.svg')).
 
+resource(table_true,      image, image('table_exit.svg')).
+resource(table_failed,    image, image('table_fail.svg')).
+resource(table_raised,    image, image('table_except.svg')).
+resource(table_undefined, image, image('table_undefined.svg')).
+
 :- pce_begin_class(prolog_recording_tree, toc_window,
                    "Tree of recorded goals").
 
@@ -784,7 +786,14 @@ goal_label(Description, Label) :-
 call_text(Description, Text) :-
     get_dict(status, Description, Status),
     Count = Description.answer_count,
-    call_text(Status, Count, Text).
+    call_text(Status, Count, Text0),
+    (   get_dict(undefined_count, Description, Undefined)
+    ->  (   Undefined == Count
+        ->  format(string(Text), '~w, undefined', [Text0])
+        ;   format(string(Text), '~w, ~D undefined', [Text0, Undefined])
+        )
+    ;   Text = Text0
+    ).
 
 call_text(raised, _, Text) =>
     Text = "raised an exception".
@@ -795,14 +804,29 @@ call_text(_, 1, Text) =>
 call_text(_, Count, Text) =>
     format(string(Text), '~D answers', [Count]).
 
+%   goal_image(+Description, -Image)
+%
+%   Image is the name of a resource that tells the result of the goal.  Goals
+%   for tabled predicates look like a table.
+
 goal_image(Description, Image) :-
+    goal_result(Description, Result),
+    (   get_dict(tabled, Description, true)
+    ->  atom_concat(table_, Result, Image)
+    ;   atom_concat(goal_, Result, Image)
+    ).
+
+goal_result(Description, Result) :-
     (   get_dict(undefined, Description, true)
-    ->  Image = goal_undefined
+    ->  Result = undefined
     ;   get_dict(status, Description, raised)
-    ->  Image = goal_raised
+    ->  Result = raised
+    ;   get_dict(undefined_count, Description, Count),
+        get_dict(answer_count, Description, Count)
+    ->  Result = undefined              % all answers
     ;   get_dict(answer_count, Description, 0)
-    ->  Image = goal_failed
-    ;   Image = goal_true
+    ->  Result = failed
+    ;   Result = true
     ).
 
 %   Paths are described with library(prolog_ddebug_session).

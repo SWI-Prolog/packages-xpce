@@ -66,6 +66,15 @@ big(X) :- num(X), X > 2.
 many(Max) :- numlist(1, Max, List), maplist(ok, List).
 ok(_).
 
+%   Position 1 and 2 are undefined.  See also test_tabling.
+
+:- table win/1.
+win(X) :- move(X, Y), tnot(win(Y)).
+move(1, 2).
+move(2, 1).
+move(2, 3).
+move(3, 4).
+
 :- dynamic counter/1.
 
 effect(X) :- retractall(counter(_)), assertz(counter(1)), num(X), X > 1.
@@ -250,6 +259,39 @@ test(failed, [ Result-Goals ==
 
 root_goals(Goals, View) :-
     goals(View, top, Goals).
+
+%   Tabled goals and undefined results have their own icons.
+
+test(tabled, [ Images-Goals ==
+               [table_undefined, goal_undefined, table_undefined]-
+               [ 'move(2, _)  (2 answers)',
+                 'tnot(win(1))  (1 answer, undefined)',
+                 'tnot(win(3))  (failed)'
+               ] ]) :-
+    browse(win(1), tabled(Images, Goals), _).
+test(false, [ Images-Goals == [table_failed]-['move(4, _)  (failed)'] ]) :-
+    browse(win(4), false(Images, Goals), _).
+
+tabled([I1,I2,I3], Goals, View) :-
+    image(View, I1),
+    ask(View, request(move(path('2')))),
+    image(View, I2),
+    ask(View, down),
+    image(View, I3),
+    current(View, Path),
+    goals(View, Path, Goals).
+
+false([I], Goals, View) :-
+    image(View, I),
+    goals(View, top, Goals).
+
+%   Image is the resource for the icon of the current goal.
+
+image(View, Image) :-
+    get(View, member, stack, Tree),
+    get(Tree, current, Path),
+    get(Tree, node, Path, Node),
+    get(Node?image?image, name, Image).
 
 test(more, [ Counts-Last == [101,150]-'ok(150)' ]) :-
     browse(many(150), more(Counts, Last), _).
