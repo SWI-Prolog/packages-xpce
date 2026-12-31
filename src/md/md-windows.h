@@ -40,6 +40,9 @@
 
 #define HAVE_UXNT_H 1			/* file names through uxnt.h */
 #define HAVE_ACCESS 1			/* access() function */
+#if defined(_MSC_VER) && !defined(HAVE_DIRENT_H)
+#define HAVE_DIRENT_H 1			/* src/os/windows/dirent.h */
+#endif
 #define O_CPLUSPLUS 1
 #define export __declspec(dllexport)
 #ifndef STDC_HEADERS

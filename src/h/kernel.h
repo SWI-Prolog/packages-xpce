@@ -38,6 +38,9 @@
 
 #ifdef _MSC_VER
 #define _CRT_SECURE_NO_WARNINGS
+#define _USE_MATH_DEFINES		/* get M_PI from math.h */
+#define strcasecmp  _stricmp
+#define strncasecmp _strnicmp
 #pragma warning(disable : 4996)	/* deprecate open() etc */
 #pragma warning(disable : 4244)	/* possible loss of data (int conversion) */
 #pragma warning(disable : 4267)	/* possible loss of data (int conversion) */
