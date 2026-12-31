@@ -2807,7 +2807,7 @@ static classvardecl rc_textImage[] =
      "Background colour for the text"),
   RC(NAME_accentColour, "colour", "ui_accent",
      "Colour of the outline if the editor or list has the focus"),
-  RC(NAME_annotationColour, "colour", "ui_placeholder",
+  RC(NAME_annotationColour, "colour", "ui_annotation",
      "Colour for annotations behind a line"),
   RC(NAME_borderColour, "colour", "ui_separator",
      "Colour of the outline if <-elevation is not @nil"),

@@ -1186,6 +1186,8 @@ static const struct builtin_theme_colour
   /* Dialog items */
   { "ui_placeholder",		    "grey60",
     "Placeholder text of an empty text field" },
+  { "ui_annotation",		    "grey45",
+    "Text behind a line of an editor that is not part of the text" },
   { "ui_accelerator",		    "grey30",
     "Underline of the accelerator key of a label" },
   { "ui_danger",			    "firebrick",
