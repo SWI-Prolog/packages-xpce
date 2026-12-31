@@ -474,6 +474,7 @@ class_variable(pane_icon, name*, 'ide/tools/debugger.svg',
 variable(request,      prolog, get, "Last request of the user").
 variable(can_ask_next, bool := @off, get, "We can ask for the next answer").
 variable(undefined,    bool := @off, get, "Current goal is undefined").
+variable(can_search,   bool := @off, get, "Can show all calls of current goal").
 
 initialise(F, Level:int, Thread:'int|name') :->
     send_super(F, initialise, recording, Level, Thread),
@@ -608,6 +609,16 @@ top(F) :->
     "Go to the query"::
     send(F, request, move(top)).
 
+search(F, Path:[name]) :->
+    "Show all calls made by a goal.  Default is the current one"::
+    (   Path \== @default
+    ->  child_path(Path, s, Calls),
+        send(F, request, move(path(Calls)))
+    ;   get(F, can_search, @on)
+    ->  send(F, request, move(search))
+    ;   send(F, report, warning, 'Already showing all calls')
+    ).
+
 next_answer(F) :->
     "Ask for the next answer of the query"::
     (   get(F, can_ask_next, @on)
@@ -700,6 +711,10 @@ show_goal(F, Description:prolog) :->
     ->  send(F, slot, undefined, @on)
     ;   send(F, slot, undefined, @off)
     ),
+    (   Description.kind == call
+    ->  send(F, slot, can_search, @off)
+    ;   send(F, slot, can_search, @on)
+    ),
     (   Description.next == true
     ->  send(F, slot, can_ask_next, @on)
     ;   send(F, slot, can_ask_next, @off)
@@ -714,10 +729,10 @@ show_filter(F, Result:prolog) :->
     ->  get(Tree, matches, Matches),
         Shown = Result.shown,
         (   Matches == 0,
-            get(F, can_ask_next, @on)
+            get(F, can_search, @on)
         ->  send(F, report, status,
                  'No matching goals in the proof of this answer \c
-                  (n: next answer or all calls)')
+                  (s: all calls made by the current goal)')
         ;   Shown < Count
         ->  send(F, report, status, '%d matching goals (first %d shown)',
                  Count, Shown)
@@ -783,6 +798,8 @@ recording_button(+next,        [0'l,cursor_right],   'tool/nav-forward.svg',
 recording_button(+top,         [0't],                'tool/up.svg',
                  'Go to the query').
 recording_button(gap,          -,                    -, -).
+recording_button(+search,      [0's],                'all_calls.svg',
+                 'Show all calls made by this goal').
 recording_button(+next_answer, [0'n],                'retry.svg',
                  'Next answer of the query').
 recording_button(+quit,        [0'q],                'finish.svg',
@@ -828,7 +845,8 @@ running(D, Running:bool) :->
              send(Button, active, NotRunning)
            )),
     forall(member(Name-Test, [ next_answer-can_ask_next,
-                               residual-undefined
+                               residual-undefined,
+                               search-can_search
                              ]),
            ( get(D, button, Name, Button),
              (   NotRunning == @on,
@@ -929,6 +947,9 @@ popup(T, Id:name, Popup:popup) :<-
               [ menu_item(residual_program,
                           message(View, residual, Id),
                           condition := message(T, undefined, Id)),
+                menu_item(show_all_calls,
+                          message(View, search, Id),
+                          condition := message(T, can_search, Id)),
                 menu_item(copy_goal,
                           message(View, copy_goal), @default, @on),
                 menu_item(filter_below_this_goal,
@@ -945,6 +966,11 @@ undefined(T, Id:name) :->
     ->  true
     ;   get_dict(undefined_count, Description, _)
     ).
+
+can_search(T, Id:name) :->
+    "True if we can ask for all calls made by this goal"::
+    seen_goal(T, _, _, Id, Description),
+    Description.kind \== call.
 
 goal_text(T, Id:name, Text:prolog) :<-
     "Text of a goal"::
@@ -1047,6 +1073,12 @@ matches(Text, Scope, Path, Description) :-
     below(Scope, Path),
     dd_text_matches(Text, Description.goal).
 
+%   The goal of a step `s` is the goal it is below.
+
+below(_, Path) :-
+    path_step(Path, s),
+    !,
+    fail.
 below(top, Path) :-
     !,
     Path \== top.
@@ -1097,6 +1129,13 @@ collapse_node(_T, _Id:name) :->
 show_goal(T, Description:prolog) :->
     "Add the current goal and its children and select it"::
     Path = Description.path,
+    (   is_filtered(T),
+        \+ complete(T, Path, _),
+        \+ get(T, expand, Path),
+        adds_goals(Path, Description)
+    ->  Refresh = true
+    ;   Refresh = false
+    ),
     remember(Description, T),
     show_goal(Path, T),
     get(T, node, Path, Node),
@@ -1109,6 +1148,10 @@ show_goal(T, Description:prolog) :->
     ;   show_children(Path, T)
     ),
     send(T, slot, expand, @nil),
+    (   Refresh == true
+    ->  send(T, slot, applied, none)    % so ->apply_filter runs it again
+    ;   true
+    ),
     (   \+ send(Node?sons, empty)
     ->  open_node_(Node)
     ;   seen_goal(T, Path, _, _, _)     % hidden by the filter
@@ -1120,6 +1163,15 @@ show_goal(T, Description:prolog) :->
     send(T, slot, current, Path),
     send(T, selection, Path),
     send(T, normalise, Node?image, y).
+
+%   True if going to a goal the first time makes goals available that could
+%   not be found before.
+
+adds_goals(Path, _) :-
+    path_step(Path, s),
+    !.
+adds_goals(_, Description) :-
+    get_dict(tabled, Description, true).
 
 %   Remember a goal and its children.
 
@@ -1223,7 +1275,11 @@ before(Son, Step) :-
     Step0 @< Step.
 
 new_node(Path, Description, Node, T) :-
-    goal_label(Description, Label),
+    goal_label(Description, Label0),
+    (   path_step(Path, s)
+    ->  string_concat("All calls: ", Label0, Label)
+    ;   Label = Label0
+    ),
     goal_image(Description, ImageName),
     pce_image(ImageName, Image),
     (   get_dict(trusted, Description, true)

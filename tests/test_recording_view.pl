@@ -388,6 +388,42 @@ filter_all_calls(P1, P2, View) :-
     wait_filter(View),
     paths(View, P2).
 
+%   As above, using `s` for all calls of a goal in the proof.  The goals must
+%   also be found from the top and clearing the filter must show the calls.
+
+test(search, [ P1-P2-Label ==
+               [top,'1','1.s','1.s.1']-
+               [top,'1','1.s','1.s.1','1.s.2','1.s.3']-
+               'All calls: driver2  (1 answer)' ]) :-
+    browse(driver, search(P1, P2, Label), _).
+
+search(P1, P2, Label, View) :-
+    type_filter(View, "num("),
+    ask(View, down),
+    assertion(get(View, can_search, @on)),
+    ask(View, search),
+    wait_filter(View),
+    assertion(get(View, can_search, @off)),
+    paths(View, P1),
+    type_filter(View, ""),
+    paths(View, P2),
+    get(View, member, stack, Tree),
+    get(Tree, node, '1.s', Node),
+    get(Node?image?label, value, Label0),
+    unqualified(Label0, Label).
+
+test(search_popup, [ Path-Yes == '1.s'-['1'] ]) :-
+    browse(driver, search_popup(Path, Yes), _).
+
+search_popup(Path, Yes, View) :-
+    get(View, member, stack, Tree),
+    ask(View, search('1')),
+    current(View, Path),
+    include(can_search(Tree), ['1','1.s'], Yes).
+
+can_search(Tree, Path) :-
+    send(Tree, can_search, Path).
+
 test(filter_none, [ P == [top] ]) :-
     browse(isort([4,1,2,3], _), filter_none(P), _).
 
