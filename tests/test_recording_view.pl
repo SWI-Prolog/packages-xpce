@@ -63,6 +63,12 @@ num(1).
 num(2).
 big(X) :- num(X), X > 2.
 
+%   Failure driven loop
+
+driver :- driver2.
+driver2 :- num(X), X > 2.
+driver2.
+
 many(Max) :- numlist(1, Max, List), maplist(ok, List).
 ok(_).
 
@@ -130,8 +136,9 @@ ask(View, Message) :-
 
 %   wait_until(:Goal) is semidet.
 %
-%   Handle events until Goal is true.  Fails after 60 seconds, but not
-%   before 100 rounds.  The first test loads the GUI.  On a busy machine
+%   Handle events until Goal is true.  Fails after 10 minutes, but not
+%   before 100 rounds.  This is only there to stop if something hangs: the
+%   tests must pass on really slow hardware, using valgrind, etc.  The first test loads the GUI.  On a busy machine
 %   handling one event may take longer than any reasonable time limit, after
 %   which the other thread still needs time to reply.
 
@@ -139,7 +146,7 @@ ask(View, Message) :-
 
 wait_until(Goal) :-
     get_time(Now),
-    Deadline is Now+60,
+    Deadline is Now+600,
     wait_until(Goal, Deadline, 100).
 
 wait_until(Goal, _, _) :-
@@ -366,6 +373,19 @@ filter_below(P1, P2, View) :-
     send(Tree, filter_below, top),
     wait_filter(View),
     type_filter(View, "move("),
+    paths(View, P2).
+
+%   The proof has no failed goals.  We find them, without opening goals, after
+%   asking for all calls.
+
+test(filter_all_calls, [ P1-P2 == [top]-[top,'1','1.1'] ]) :-
+    browse(driver, filter_all_calls(P1, P2), _).
+
+filter_all_calls(P1, P2, View) :-
+    type_filter(View, "num("),
+    paths(View, P1),
+    ask(View, next_answer),
+    wait_filter(View),
     paths(View, P2).
 
 test(filter_none, [ P == [top] ]) :-

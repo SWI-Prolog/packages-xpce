@@ -713,7 +713,12 @@ show_filter(F, Result:prolog) :->
     (   get_dict(count, Result, Count)
     ->  get(Tree, matches, Matches),
         Shown = Result.shown,
-        (   Shown < Count
+        (   Matches == 0,
+            get(F, can_ask_next, @on)
+        ->  send(F, report, status,
+                 'No matching goals in the proof of this answer \c
+                  (n: next answer or all calls)')
+        ;   Shown < Count
         ->  send(F, report, status, '%d matching goals (first %d shown)',
                  Count, Shown)
         ;   Matches == 1
