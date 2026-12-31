@@ -46,6 +46,7 @@
 :- use_module(gui).
 :- use_module(util).
 :- use_module(goal_text, []).
+:- autoload(source_notes, [clause_notes/3, goal_notes/3, note_markup/2]).
 :- autoload(library(aggregate), [aggregate_all/3]).
 :- autoload(library(lists), [append/3, last/2, member/2, nth1/3]).
 :- autoload(library(pairs), [pairs_values/2]).
@@ -55,7 +56,8 @@
             ]).
 :- autoload(library(prolog_diagnose),
             [ dd_kind/2, dd_goal/2, dd_clause/2, dd_clauses/4, dd_location/2,
-              dd_call_site/3, dd_call_location/2, dd_bindings/2, dd_residual_program/2
+              dd_call_site/3, dd_call_location/2, dd_bindings/2, dd_clause_bindings/4,
+              dd_residual_program/2
             ]).
 :- autoload(library(listing), [portray_clause/2]).
 :- autoload(library(pce_emacs), [start_emacs/0]).
@@ -382,7 +384,9 @@ next_request(View, Request) :-
 %
 %     - definition
 %       How to show the definition in the source window.  This is a dict
-%       with keys `source` and `label`.  The source is one of
+%       with keys `source`, `label` and `notes`.  The latter is a list
+%       note(Start, Length, Text) to show behind the lines.  See
+%       clause_notes/3.  The source is one of
 %       range(File, CharA, CharZ, Style), line(File, Line, Style) or
 %       clauses(File, Marks), where Marks is a list
 %       mark(CharA, CharZ, Style, Head) and Head is the start of the clause.  The label is a string.  This dict is empty if
@@ -429,22 +433,50 @@ node_definition(Node, Children, Style, View, Definition) :-
     ->  nth_clause(_, Nth, Clause),
         clause_label(Clause, Name),
         format(string(Label), 'Clause ~D of ~w', [Nth, Name]),
+        node_notes(Node, Clause, Notes),
         Definition = #{ source:range(File, CharA, CharZ, Style),
-                        label:Label }
+                        label:Label, notes:Notes }
     ;   dd_clauses(Node, Children, Clauses, [max_clauses(50)]),
         clause_marks(Clauses, View, File, Marks)
     ->  Clauses = [clause(Clause,_)|_],
         clause_label(Clause, Name),
         clauses_note(Clauses, Note),
         format(string(Label), '~w: ~w', [Name, Note]),
-        Definition = #{ source:clauses(File, Marks), label:Label }
+        clauses_notes(Clauses, Node, Children, File, Notes),
+        Definition = #{ source:clauses(File, Marks), label:Label,
+                        notes:Notes }
     ;   dd_location(Node, File:Line)
     ->  dd_goal(Node, Goal),
         goal_label(Goal, Name),
         format(string(Label), 'Definition of ~w', [Name]),
-        Definition = #{ source:line(File, Line, Style), label:Label }
+        Definition = #{ source:line(File, Line, Style), label:Label,
+                        notes:[] }
     ;   Definition = #{}
     ).
+
+node_notes(Node, Clause, Notes) :-
+    (   dd_bindings(Node, Bindings)
+    ->  clause_notes(Clause, Bindings, Notes)
+    ;   Notes = []
+    ).
+
+%   Notes for the clauses that match and are in File.
+
+clauses_notes(Clauses, Node, Children, File, Notes) :-
+    findall(Note,
+            ( member(clause(Clause,Status), Clauses),
+              Status \== no_match,
+              clause_property(Clause, file(File)),
+              clause_note(Clause, Node, Children, Note)
+            ), Notes).
+
+clause_note(Clause, Node, Children, Note) :-
+    dd_clause_bindings(Node, Children, Clause, Bindings),
+    clause_notes(Clause, Bindings, Notes),
+    member(Note, Notes).
+clause_note(Clause, _, Children, Note) :-
+    goal_notes(Clause, Children, Notes),
+    member(Note, Notes).
 
 node_call(Node, Style, View, Call) :-
     (   dd_call_site(Node, Clause, PC),
@@ -455,7 +487,8 @@ node_call(Node, Style, View, Call) :-
         ->  format(string(Label), 'Called from ~w, ~w:~d', [Name, Base, Line])
         ;   format(string(Label), 'Called from ~w, ~w', [Name, Base])
         ),
-        Call = #{ source:range(File, CharA, CharZ, Style), label:Label }
+        Call = #{ source:range(File, CharA, CharZ, Style), label:Label,
+                  notes:[] }
     ;   Call = #{}
     ).
 
@@ -906,7 +939,8 @@ update_source(F) :->
     get(F, window, prolog_recording_location, L),
     send(L, show, Sources, Shown),
     (   get_dict(source, Sources.Shown, Source)
-    ->  show_source(Source, F)
+    ->  show_source(Source, F),
+        show_notes(Sources.Shown.notes, F)
     ;   show_source(none, F)
     ).
 
@@ -979,6 +1013,13 @@ show_source(clauses(File, Marks), F) =>
     send(V, normalise, CharA, CharZ).
 show_source(none, F) =>
     ignore(send(F, send_hyper, fragment, free)).
+
+show_notes(Notes, F) :-
+    get(F, source, V),
+    forall(member(note(Start, Length, Text), Notes),
+           ( note_markup(Text, Markup),
+             send(V, note, Start, Length, Markup)
+           )).
 
 other_source(definition, call).
 other_source(call, definition).

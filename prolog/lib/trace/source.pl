@@ -386,6 +386,12 @@ mark_range(V, From:int, To:int, Style:name) :->
     get(V, container, prolog_execution_view, Tracer),
     new(_, trace_hyper(Tracer, F, fragment, tracer)).
 
+note(V, Start:int, Length:int, Markup:string) :->
+    "Show Markup behind the line, until we show something else"::
+    new(A, annotation_fragment(V, Start, Length, Markup)),
+    get(V, container, prolog_execution_view, Tracer),
+    new(_, trace_hyper(Tracer, A, fragment, tracer)).
+
 show_line(V, File:'name|emacs_buffer', Line:int, Style:name) :->
     "Show numbered line"::
     debug(gtrace(source), 'Show ~w:~w, style = ~w', [File, Line, Style]),

@@ -240,8 +240,7 @@ test(source, [ Text == 'insert(X, [H|T], [H|R])' ]) :-
 
 source(Text, View) :-
     ask(View, request(move(path('2')))),
-    get(View, hypered, fragment, Fragment),
-    get(Fragment?string, value, Text).
+    marks(View, [_-Text]).
 
 %   For a call, show what happened to the clauses.  `c` switches to the
 %   call and back.
@@ -281,6 +280,7 @@ marks(View, Marks) :-
     findall(Style-Text,
             ( member(Hyper, List),
               get(Hyper, to, Fragment),
+              \+ send(Fragment, instance_of, annotation_fragment),
               get(Fragment, style, Style),
               get(Fragment?string, value, Text)
             ), Marks0),
@@ -292,6 +292,52 @@ source_label(D, What, Label) :-
     get(D, member, What, Link),
     get(Link?string, value, Label0),
     atomic_list_concat([Label|_], ', ', Label0).
+
+%   Notes in the source: bindings and, for calls, the results of the goals.
+
+test(notes, [ Notes == [ 'insert(X,'-'X = 4', 'insert(X,'-'H = 1',
+                         'insert(X,'-'T = [2, 3]',
+                         'insert(X,'-'R = [4, 2, 3]'
+                       ] ]) :-
+    browse(isort([4,1,2,3], _), proof_notes(Notes), _).
+test(notes, [ N1-N2-N3 ==
+              [ 'grade(X,'-'X = 1', 'grade(X,'-'1 answer', 'grade(X,'-failed ]-
+              []-
+              [ 'grade(X,'-'X = 1', 'grade(X,'-'1 answer', 'grade(X,'-failed ]
+            ]) :-
+    browse(graded, call_notes(N1, N2, N3), _).
+
+proof_notes(Notes, View) :-
+    ask(View, request(move(path('2')))),
+    notes(View, Notes).
+
+call_notes(N1, N2, N3, View) :-
+    ask(View, request(move(path('1')))),
+    notes(View, N1),
+    send(View, show_source),
+    notes(View, N2),
+    send(View, show_source),
+    notes(View, N3).
+
+%   Notes as Word-Text, where Word is the first word of the line.
+
+notes(View, Notes) :-
+    get(View?source, text_buffer, TB),
+    get(TB, annotations, Chain),
+    chain_list(Chain, List),
+    findall(Start-(Word-Text),
+            ( member(A, List),
+              get(A?text, value, Text),
+              get(A, start, Start),
+              get(TB, scan, Start, line, 0, start, SOL),
+              get(TB, scan, SOL, line, 0, end, EOL),
+              get(TB?contents, sub, SOL, EOL, Line),
+              get(Line, value, LineText),
+              split_string(LineText, " ", " ", [Word0|_]),
+              atom_string(Word, Word0)
+            ), Pairs0),
+    keysort(Pairs0, Pairs),
+    pairs_values(Pairs, Notes).
 
 %   Proofs show the clause and built-in predicates show the call.
 
