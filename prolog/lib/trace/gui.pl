@@ -342,11 +342,12 @@ send_pce(Goal) :-
     (   Result = call(CallBack, CBVars, Caller)
     ->  run_pce(CallBack, CBVars, Caller, Id2),
         fail
-    ;   assertion(Id == Id2),
-        (   Result = true(BGVars)
+    ;   Id \== Id2                          % stale message for an aborted
+    ->  fail                                % thread that had our id
+    ;   (   Result = true(BGVars)
         ->  !, BGVars = GVars
         ;   Result == false
-        ->  fail
+        ->  !, fail
         ;   Result = error(E)
         ->  throw(E)
         ;   assertion(false)
