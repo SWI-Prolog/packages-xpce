@@ -54,6 +54,8 @@
             [ dd_kind/2, dd_goal/2, dd_clause/2, dd_location/2,
               dd_call_site/3, dd_bindings/2, dd_residual_program/2
             ]).
+:- autoload(library(listing), [portray_clause/2]).
+:- autoload(library(pce_emacs), [start_emacs/0]).
 :- autoload(library(terms), [term_size/2]).
 
 /** <module> Browse recorded goals in the GUI tracer
@@ -669,15 +671,7 @@ residual(F, Path:[name]) :->
               Ex, true)
     ->  (   var(Ex)
         ->  get(Tree, goal_text, ThePath, Goal),
-            format(string(Comment), 'Residual program for ~w', [Goal]),
-            new(Source, prolog_residual_program(Clauses)),
-            get(Source, value, Term),
-            view_term(Term,
-                      [ label('Residual program'),
-                        comment(Comment),
-                        source_object(Source),
-                        expose(true)
-                      ])
+            show_residual_program(Goal, Clauses)
         ;   message_to_string(Ex, Message),
             send(F, report, warning, '%s', Message)
         )
@@ -1471,16 +1465,28 @@ apply_filter(FI) :->
                 *        RESIDUAL PROGRAM      *
                 *******************************/
 
-:- pce_begin_class(prolog_residual_program, object,
-                   "Residual program shown in a term viewer").
+%!  show_residual_program(+Goal:text, +Clauses) is det.
+%
+%   Show Clauses in a PceEmacs buffer in Prolog mode.  There is a buffer for
+%   each goal, so we can compare them.  Asking again for the same goal fills
+%   the buffer again.
 
-variable(value, prolog, get, "Term for view_term/2").
-
-initialise(P, Clauses:prolog) :->
-    send_super(P, initialise),
-    send(P, slot, value, '$program'(Clauses)).
-
-:- pce_end_class(prolog_residual_program).
+show_residual_program(Goal, Clauses) :-
+    start_emacs,
+    format(string(Title), '*Residual: ~w*', [Goal]),
+    new(B, emacs_buffer(@nil, Title)),
+    send(B, mode, prolog),
+    send(B, clear),
+    setup_call_cleanup(
+        pce_open(B, write, Out),
+        ( format(Out, '% Residual program for ~w~n~n', [Goal]),
+          forall(member(Clause, Clauses),
+                 portray_clause(Out, Clause))
+        ),
+        close(Out)),
+    send(B, modified, @off),
+    send(B?editors, for_all, message(@arg1, caret, 0)),
+    send(B, open, tab).
 
 
                 /*******************************

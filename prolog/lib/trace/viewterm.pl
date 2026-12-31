@@ -67,8 +67,7 @@ important options to control the output.
 %!  view_term(@Term) is det.
 %!  view_term(@Term, +Options) is det.
 %
-%   Display a Prolog term in  an   XPCE  window.  A term
-%   '$program'(Clauses) is displayed as a list of clauses.  Options defines the
+%   Display a Prolog term in  an   XPCE  window. Options defines the
 %   following options:
 %
 %       * view(?Object)
@@ -170,11 +169,6 @@ emit_term(Term, Options) :-
     !,
     option(output(Out), Options, current_output),
     print_clause_properties(Term, Out).
-emit_term('$program'(Clauses), Options) :-
-    !,
-    option(output(Out), Options, current_output),
-    forall(member(Clause, Clauses),
-           portray_clause(Out, Clause, Options)).
 emit_term(Term, Options) :-
     clause_term(Term),
     !,

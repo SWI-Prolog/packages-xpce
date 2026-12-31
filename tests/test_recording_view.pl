@@ -513,24 +513,48 @@ is_bold(Tree, Path) :-
 
 %   The residual program of an undefined goal.
 
-test(residual, [ Text == 'win(1) :- tnot(win(2)). win(2) :- tnot(win(1)).' ]) :-
-    browse(win(1), residual(Text), _).
+test(residual, [ Text == 'win(1) :- tnot(win(2)). win(2) :- tnot(win(1)).',
+                 Again == Text,
+                 Mode-Coloured-Modified == prolog-true-(@off)
+               ]) :-
+    browse(win(1), residual(Text, Again, Mode-Coloured-Modified), _).
 
-residual(Text, View) :-
+residual(Text, Again, Mode-Coloured-Modified, View) :-
     assertion(get(View, undefined, @on)),
     send(View, residual),
     get(View, member, stack, Tree),
     assertion(send(Tree, undefined, top)),
-    wait_until(term_window(TV)),
-    get(TV?text_buffer?contents, value, Text0),
-    split_string(Text0, "\t\n ", "", Parts0),
-    exclude(==(""), Parts0, Parts),
-    atomic_list_concat(Parts, ' ', Text1),
-    unqualified(Text1, Text),
-    send(TV, destroy).
+    wait_until(residual_buffer(B)),
+    program_text(B, Text),
+    get(B, mode, Mode),
+    get(B, modified, Modified),
+    (   get(B, find_fragment,
+            and(message(@arg1, instance_of, emacs_goal_fragment),
+                @arg1?name == tnot),
+            _)
+    ->  Coloured = true
+    ;   Coloured = false
+    ),
+    send(View, residual),
+    program_text(B, Again),
+    send(B, kill).
 
-term_window(TV) :-
-    prolog_term_view:term_viewer(TV).
+%   The text without the comment that says what this is and layout.
+
+program_text(B, Text) :-
+    get(B?contents, value, Text0),
+    split_string(Text0, "\n", "", [Comment|Lines]),
+    assertion(sub_string(Comment, 0, _, _, "% Residual program for ")),
+    atomic_list_concat(Lines, ' ', Text1),
+    split_string(Text1, "\t ", "", Parts0),
+    exclude(==(""), Parts0, Parts),
+    atomic_list_concat(Parts, ' ', Text2),
+    unqualified(Text2, Text).
+
+residual_buffer(B) :-
+    get(@emacs_buffers, find,
+        message(@arg1?key, prefix, '*Residual: '), Item),
+    get(Item, object, B).
 
 test(not_residual) :-
     browse(num(1), not_residual, _).
@@ -541,7 +565,7 @@ not_residual(View) :-
     get(Buttons, button, residual, Button),
     assertion(get(Button, active, @off)),
     ignore(send(View, residual)),
-    assertion(\+ term_window(_)).
+    assertion(\+ residual_buffer(_)).
 
 test(abort) :-
     thread_create(gddebug(num(_)), Thread),
