@@ -2242,6 +2242,8 @@ variable(history, prolog, get,
          "Views to go back to, the most recent first").
 variable(future, prolog, get,
          "Views to go forward to after ->back, the next first").
+variable(marked, prolog, get,
+         "Predicate that has a star behind it or `none'").
 variable(restoring, prolog, none,
          "View that ->show restores, or `none'").
 
@@ -2262,6 +2264,7 @@ class_variable(renderer, {xdot,graphicals}, graphicals,
 
 initialise(W) :->
     send_super(W, initialise, @default, call_graph, size(600,450)),
+    send(W, slot, marked, none),
     send(W, slot, shown, -),
     send(W, slot, expanded, []),
     send(W, slot, ids, []),
@@ -2423,7 +2426,17 @@ model(W, Model:prolog) :->
     send(W, slot, model, Model),
     send(W, slot, history, []),
     send(W, slot, future, []),
+    send(W, slot, marked, none),
     send(W, slot, shown, -).
+
+%   The mark remains if the user changes the view.  In the overview, the
+%   groups that hide the marked predicate are initially expanded.
+
+mark(W, PI:prolog) :->
+    "Put a star behind PI in the next view; fail if it is not in the model"::
+    get(W, model, Model),
+    memberchk(PI, Model.vertices),
+    send(W, slot, marked, PI).
 
 %   ->show remembers the view it replaces, so ->back can return to it
 %   as the user left it: with the groups they expanded, the utilities
@@ -2443,7 +2456,12 @@ show(W, Show:prolog) :->
         send(W, slot, shown, Show),
         (   Show == overview            % other modules are clutter here
         ->  get(W, model, Model),
-            initial_expansion(Model, Expanded),
+            initial_expansion(Model, Expanded0),
+            get(W, marked, Marked),
+            (   Marked == none
+            ->  Expanded = Expanded0
+            ;   expand_to_show(Model, Expanded0, [Marked], Expanded)
+            ),
             send(W, slot, show_modules, @off)
         ;   Expanded = [],
             send(W, slot, show_modules, @on)
@@ -2618,6 +2636,9 @@ render(W, View:[prolog]) :->
     graphviz_graph_display(X, Graph1),
     (   Show = focus(_)
     ->  ignore(send(X, star, n0))
+    ;   get(W, marked, Marked),
+        memberchk(MarkedId-Marked, Ids)
+    ->  ignore(send(X, star, MarkedId))
     ;   true
     ),
     send(W, transition, View).

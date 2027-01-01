@@ -358,10 +358,11 @@ add_module_headers(F, Files:chain) :->
     ;   true
     ).
 
-file_structure(F, File:name, View:[{structure,overview,sccs}]) :->
-    "Show the call graph of File"::
+file_structure(F, File:name, View:[{structure,overview,sccs}],
+               Mark:[prolog]) :->
+    "Show the call graph of File and mark a predicate"::
     get(F, workspace, structure, @on, @on, Window),
-    send(Window, file, File, View).
+    send(Window, file, File, View, Mark).
 
 predicate_graph(F, File:name, PI:prolog) :->
     "Show the callers and callees of PI in the call graph of File"::
@@ -850,30 +851,68 @@ initialise(W) :->
     send_super(W, initialise),
     send(W, slot, file, @nil).
 
+%   This is also called if the analysis that is started when the tool is
+%   opened completes.  The user may be using this window by then.
+
 update(W) :->
-    "Show the structure of the file again"::
+    "Show the structure of the file again, keeping the view"::
     (   get(W, file, File),
         File \== @nil
-    ->  send(W, file, File)
+    ->  get(W, shown, Shown),
+        get(W, marked, Marked),
+        send(W, load_call_graph, File),
+        ignore(send(W, mark, Marked)),
+        (   can_show(Shown, W)
+        ->  send(W, show, Shown)
+        ;   send(W, show_default)
+        )
     ;   true
     ).
 
-file(W, File:name, View0:[{structure,overview,sccs}]) :->
+can_show(focus(PI), W) =>
+    get(W, model, Model),
+    memberchk(PI, Model.vertices).
+can_show(Shown, _) =>
+    Shown \== (-).
+
+file(W, File:name, View:[{structure,overview,sccs}], Mark:[prolog]) :->
     "Show the call graph of File; by default the summary of a big file"::
+    send(W, load_call_graph, File),
+    (   Mark == @default
+    ->  Marked = true
+    ;   send(W, mark, Mark)
+    ->  Marked = true
+    ;   Marked = false
+    ),
+    (   View == @default
+    ->  send(W, show_default)
+    ;   send(W, show, View)
+    ),
+    file_base_name(File, Base),
+    (   Marked == true
+    ->  get(W, model, Model),
+        length(Model.vertices, N),
+        send(W, report, status, '%s: %d predicates', Base, N)
+    ;   format(string(Label), '~q', [Mark]),
+        send(W, report, warning, '%s is not in the call graph of %s',
+             Label, Base)
+    ).
+
+load_call_graph(W, File:name) :->
+    "Get the call graph of File"::
     send(W, slot, file, File),
     call_graph_model([files(File)], [auto_table(false)], Model),
-    send(W, model, Model),
+    send(W, model, Model).
+
+show_default(W) :->
+    "Show the summary of a big file and the full graph otherwise"::
+    get(W, model, Model),
     length(Model.vertices, N),
     get(W, class_variable_value, overview_above, Max),
-    (   View0 \== @default
-    ->  View = View0
-    ;   N > Max
-    ->  View = overview
-    ;   View = structure
-    ),
-    send(W, show, View),
-    file_base_name(File, Base),
-    send(W, report, status, '%s: %d predicates', Base, N).
+    (   N > Max
+    ->  send(W, show, overview)
+    ;   send(W, show, structure)
+    ).
 
 show(W, Show:prolog) :->
     "Show a view and tell the file and view on my tab"::

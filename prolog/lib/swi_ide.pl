@@ -189,9 +189,15 @@ memory_viewer(IDE) :->
     "Open a window showing how Prolog uses its memory"::
     send(IDE, show_tool, prolog_memory_viewer).
 
-idg_viewer(IDE) :->
-    "Open a window showing the incremental dependency graph"::
-    send(IDE, show_tool, prolog_idg_viewer).
+idg_viewer(IDE, Thread:[prolog], PI:[prolog]) :->
+    "Show the incremental dependency graph [of Thread around PI]"::
+    get(IDE, show_tool, prolog_idg_viewer, @default, Viewer),
+    (   Thread == @default
+    ->  true
+    ;   PI == @default
+    ->  send(Viewer, thread, Thread)
+    ;   send(Viewer, show_predicate, Thread, PI)
+    ).
 
 sdg_viewer(IDE, Thread:[prolog]) :->
     "Show the incomplete tables of Thread (default main)"::
@@ -216,12 +222,16 @@ debug_monitor(IDE) :->
     "Open monitor for debug messages"::
     send(IDE, show_tool, prolog_debug_monitor).
 
-xref(IDE) :->
-    "Open Cross-Referencer frontend"::
+xref(IDE, File:[name], PI:[prolog]) :->
+    "Open Cross-Referencer frontend [on the call graph of File, marking PI]"::
     (   get(IDE, tool, xref_tool, XREF)
     ->  send(IDE, expose_tool, XREF)
     ;   get(IDE, show_tool, xref_tool, @default, XREF),
         send(XREF, update)
+    ),
+    (   File == @default
+    ->  true
+    ;   send(XREF, file_structure, File, @default, PI)
     ).
 
 visual_hierarchy(_IDE) :->

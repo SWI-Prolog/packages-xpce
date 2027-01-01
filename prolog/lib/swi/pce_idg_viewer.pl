@@ -41,6 +41,7 @@
             idg_dot/3,                          % +Graph, -Dot, -Names
             idg_dot/4,                          % +Graph, -Dot, -Names, +Options
             idg_threads/1,                      % -Threads
+            idg_scope/3,                        % +Thread, +PI, -Scope
             idg_show_variants/2                 % +Thread, +Spec
           ]).
 :- use_module(library(pce)).
@@ -424,6 +425,18 @@ count(Trie, Key) :-
         trie_update(Trie, Key, N)
     ;   trie_insert(Trie, Key, 1)
     ).
+
+%!  idg_scope(+Thread, +PI, -Scope) is semidet.
+%
+%   True when the predicate PI, a term Module:Name/Arity, has nodes in the
+%   IDG that is used by Thread.  Scope is Thread or `shared` if PI is only
+%   in the IDG of the shared tables.
+
+idg_scope(Thread, PI, Scope) :-
+    member(Scope, [Thread, shared]),
+    catch('$idg_predicate_edges'(Scope, Nodes, _), error(_,_), fail),
+    memberchk(node(PI, _, _), Nodes),
+    !.
 
 %!  idg_threads(-Threads) is det.
 %
@@ -974,6 +987,16 @@ thread(V, Thread:any) :->
     send(V?overview, slot, expanded, []),
     send(V?overview, slot, auto, []),
     send(V, refresh).
+
+show_predicate(V, Thread:prolog, PI:prolog) :->
+    "Show the IDG of Thread around PI"::
+    send(V, thread, Thread),
+    send(V, slot, predicate, PI),       % ->loaded shows it
+    get(V, focus_window, W),
+    send(W, slot, show_all, []),
+    get(V, window, idg_tabs, Tabs),
+    send(Tabs, on_top, W),
+    send(V, update_threads).
 
 refresh(V) :->
     "Read the IDG of the thread again"::

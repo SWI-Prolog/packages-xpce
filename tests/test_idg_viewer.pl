@@ -554,6 +554,24 @@ test(menu_height, true(MenuBottom =< FilterY)) :-
     assertion(Height >= FilterBottom),
     free(V).
 
+%   Open the viewer on a predicate that is not the busiest one.
+
+test(show_predicate, [ Current-Selected == PI-main ]) :-
+    viewer(V),
+    get(V, predicate, Busiest),
+    member(PI, [test_idg_viewer:tv_edge/2, user:tv_reach/2]),
+    PI \== Busiest,
+    !,
+    thread_self(Me),
+    idg_scope(Me, PI, Me),
+    \+ idg_scope(Me, test_idg_viewer:fill/0, _),
+    send(V, show_predicate, Me, PI),
+    wait_for(focus_names(V, Names), memberchk(n1-_, Names), 60),
+    wait_for(get(V, graph, idg(Nodes, _)), Nodes \== [], 60),
+    get(V, predicate, Current),
+    get(V?thread_menu, selection, Selected),
+    free(V).
+
 %   Incremental dynamic predicates have a style of their own.
 
 test(browser_styles, Styles == [dynamic, @default]) :-
