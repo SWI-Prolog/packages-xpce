@@ -2117,6 +2117,7 @@ shift_lines_down(TextScreen map, int from, int n)
     tl->end     = fl->end;
     tl->w       = fl->w;
     tl->changed = fl->changed;
+    tl->ends_because = fl->ends_because;
   }
 
   map->length += n;

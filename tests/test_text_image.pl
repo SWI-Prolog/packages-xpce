@@ -180,4 +180,21 @@ test(clear_and_reload, [Start == 0, true(Caret =< Size)]) :-
     get(E, caret, Caret),
     send(V, destroy).
 
+%   Scrolling such that we must find the start of the window before the
+%   text it shows now.  If the window showed the end of the text, this
+%   ended up at the start of the text.
+
+test(scroll_back_from_the_end, [First == 31]) :-
+    new(E, editor),
+    numbered_lines(50, Lines),
+    send(E, text_buffer, Lines),
+    send(E, size, size(40,20)),
+    get(E?text_buffer, scan, 0, line, 44, start, Line45),
+    send(E, caret, Line45),
+    send(E, scroll_to, Line45, 2),
+    send(E, compute),
+    send(E, scroll_to, Line45, 15),
+    send(E, compute),
+    get(E?lines_visible, x, First).
+
 :- end_tests(text_image).
