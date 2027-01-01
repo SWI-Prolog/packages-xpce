@@ -2449,6 +2449,13 @@ status_text(F, Text) :-
     ;   Text = no_bar
     ).
 
+status_text_or_empty(F, Text) :-
+    status_text(F, Text0),
+    (   Text0 == no_bar
+    ->  Text = ''
+    ;   Text = Text0
+    ).
+
 %!  two_pane_frame(-Frame, -P1, -P2) is det.
 %
 %   An open frame with two panes in tabs of their own, P1 in view.
@@ -2471,6 +2478,21 @@ test(a_report_is_shown, Text == 'Summary 42') :-
     two_pane_frame(F, P1, _P2),
     send(P1, report, inform, 'Summary %d', 42),
     status_text(F, Text).
+%       A tool is the pane in view as a whole.  Its windows may be panes as
+%       well, such as the source view of the debugger.
+
+test(a_pane_in_a_tool_is_shown, Text-Hidden == 'Variable'-'') :-
+    two_pane_frame(F, P1, _P2),
+    new(Tool, tool_pane(tool)),
+    pane(in_tool, alpha, W),
+    send(Tool, append_window, W),
+    send(F, append_pane, Tool, @default, @off),
+    send(W, report, status, 'Variable'),
+    status_text_or_empty(F, Hidden),
+    show(F, Tool),
+    send(W, report, status, 'Variable'),
+    status_text(F, Text),
+    show(F, P1).
 test(another_pane_does_not_show_it, Text == '') :-
     two_pane_frame(F, P1, P2),
     send(P1, report, inform, 'Summary %d', 42),
