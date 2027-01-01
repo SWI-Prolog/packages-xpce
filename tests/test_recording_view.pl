@@ -235,6 +235,21 @@ test(quit, [ Result == true(isort([2,1], [1,2])) ]) :-
 
 true(_).
 
+%   The tab is named after the goal, also if the window is used again.
+
+test(tab_label, [ Label-Next == 'num(1)'-'num(2)' ]) :-
+    browse(num(_), tab_label(Label, Next), _).
+test(tab_label_failed, Label == 'big(_)') :-
+    browse(big(_), tab_label(Label), _).
+
+tab_label(Label, View) :-
+    get(View?pane_tab, label, Label).
+
+tab_label(Label, Next, View) :-
+    tab_label(Label, View),
+    ask(View, next_answer),
+    tab_label(Next, View).
+
 test(close, [ Result == true(isort([2,1], [1,2])) ]) :-
     browse(isort([2,1], _), close_view, Result).
 

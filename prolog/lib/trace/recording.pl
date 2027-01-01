@@ -121,7 +121,8 @@ navigate_recording(Node, Options, Action) :-
     ;   Next = false
     ),
     default_limit(Limit),
-    open_view(View),
+    query_label(Node, Label),
+    open_view(Label, View),
     send_tracer(View, clear),
     serve(#{session:Session, limit:Limit, next:Next, message:"",
             which:all, find:none},
@@ -404,18 +405,38 @@ interrupt :-
                 *           THE VIEW           *
                 *******************************/
 
-%   Find or create the view for this thread.
+%   Find or create the view for this thread.  Label is the label of its tab.
 
-open_view(View) :-
+open_view(Label, View) :-
     current_view(View),
-    !.
-open_view(View) :-
+    !,
+    send_tracer(View, query_label(Label)).
+open_view(Label, View) :-
     thread_self_id(Thread),
     current_break_level(Level),
-    (   send_pce(send(new(View, prolog_recording_view(Level, Thread)), open))
+    (   send_pce(( new(View, prolog_recording_view(Level, Thread)),
+                   send(View, query_label, Label),
+                   send(View, open)
+                 ))
     ->  true
     ;   throw(error(system_error(cannot_open(prolog_recording_view)), _))
     ).
+
+%!  query_label(+Node, -Label:atom) is det.
+%
+%   Label is the goal of Node as shown in the tree, i.e., without its module.
+
+query_label(Node, Label) :-
+    dd_goal(Node, Goal0),
+    strip_module(Goal0, _, Goal1),
+    copy_term(Goal1, Goal, _),
+    numbervars(Goal, 0, _, [singletons(true)]),
+    format(atom(Label), '~W',
+           [ Goal,
+             [ quoted(true), portray(true), numbervars(true),
+               max_depth(6), spacing(next_argument)
+             ]
+           ]).
 
 current_view(View) :-
     thread_self_id(Thread),
@@ -729,6 +750,7 @@ class_variable(pane_icon, name*, 'ide/tools/debugger.svg',
 variable(request,      prolog, get, "Last request of the user").
 variable(can_ask_next, bool := @off, get, "We can ask for the next answer").
 variable(undefined,    bool := @off, get, "Current goal is undefined").
+variable(query_label,  name*, get, "The goal that was recorded").
 variable(can_search,   bool := @off, get, "Can show all calls of current goal").
 variable(sources,      prolog, get, "Dict with the definition and the call").
 variable(show_source,  {definition,call} := definition, get,
@@ -764,11 +786,20 @@ create_bindings(_F, _:prolog_bindings_view) :<-
     fail.
 
 pane_label(F, Label:name) :<-
-    "What my tab is called"::
-    get(F, thread, Thread),
-    (   Thread == main
-    ->  Label = 'Recording'
-    ;   get(string('Recording [%s]', Thread), value, Label)
+    "What my tab is called: the goal.  My icon tells what I am"::
+    (   get(F, query_label, Label),
+        Label \== @nil
+    ->  true
+    ;   Label = 'Recording'
+    ).
+
+query_label(F, Label:name) :->
+    "Name my tab after the goal"::
+    send(F, slot, query_label, Label),
+    (   get(F, container, pane_frame, Frame)
+    ->  ignore(send(Frame, update_tab_label)),
+        ignore(send(Frame, update_label))
+    ;   true
     ).
 
 menu_bar_key(_F, Key:name) :<-
