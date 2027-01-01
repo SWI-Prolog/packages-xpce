@@ -52,6 +52,13 @@ The balloon does not free it when it is replaced or hidden.  A
 return the same graphical while the pointer is over the object: a
 new graphical is shown as a new message.
 
+The balloon has an outline, rounded corners and a drop shadow, defined by
+the class variables \const{border_colour}, \const{radius} and
+\const{shadow} of class \const{help_message_window}. The corners and the
+shadow need a window that can be transparent, see
+<-transparent_popups of class \class{frame}. If a graphical is a
+\class{figure} that has a <-background, the balloon uses this background.
+
 Here is a typical usage for this library.
 
 \begin{pcecode}

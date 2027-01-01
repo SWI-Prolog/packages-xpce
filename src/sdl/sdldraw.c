@@ -368,6 +368,27 @@ d_ensure_display(void)
     d_display(CurrentDisplay(NIL));
 }
 
+/* True if sw is in a popup that has no opaque background, e.g., because it
+ * draws a shape with rounded corners and a shadow.  The old pixels must be
+ * removed before painting its background.
+ */
+
+static bool
+transparent_popup_window(PceWindow sw)
+{ FrameObj fr = sw->frame;
+
+  if ( notNil(fr) && fr->kind == NAME_popup &&
+       instanceOfObject(sw->background, ClassColour) &&
+       ws_rounded_popups(fr) )
+  { Int alpha = get(sw->background, NAME_alpha, EAV);
+
+    return alpha && valInt(alpha) < 255;
+  }
+
+  return false;
+}
+
+
 /**
  * Start  drawing in  a window.   The x,y,w,h  describe the  region to
  * paint in  window client  coordinates.  The drawing  code translates
@@ -445,12 +466,16 @@ d_window(PceWindow sw, int x, int y, int w, int h, int clear, int limit)
 
   clip_rectangle(x, y, w, h);		/* outermost: see d_clip() */
   if ( clear )
-  { if ( instanceOfObject(sw, ClassSdlWindow) ) /* layers show through */
+  { bool layers = instanceOfObject(sw, ClassSdlWindow);
+
+    if ( layers ||			/* layers show through */
+	 transparent_popup_window(sw) )
     { cairo_save(CR);
       cairo_set_operator(CR, CAIRO_OPERATOR_CLEAR);
       cairo_paint(CR);
       cairo_restore(CR);
-    } else
+    }
+    if ( !layers )
       r_fill(x, y, w, h, context.background);
   }
 
