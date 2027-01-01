@@ -3050,6 +3050,10 @@ remembered_report(error).
 %   the way: <-current_pane is the view inside it, so a group that only
 %   asked whether it *is* the current pane threw away everything its own
 %   views had to say.
+%
+%   A tool is the other way around: it is the current pane as a whole.  A
+%   window in it may be a pane as well, e.g., the source view of the
+%   debugger is an editor, and is in view if the tool is.
 
 pane_in_view(P) :-
     (   get(P, pane_frame, Frame)
@@ -3057,6 +3061,8 @@ pane_in_view(P) :-
         (   Current == P
         ->  true
         ;   pane_group(Current, P)      % I am the group it is in
+        ->  true
+        ;   pane_group(P, Current)      % I am a window of a tool
         )
     ;   true
     ).
