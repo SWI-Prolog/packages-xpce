@@ -462,6 +462,9 @@ test(focus_no_more, Mores == []) :-
     idg_focus_graph(idg(N, E), user:tv_reach/2, limits(2,2,6,12,30),
                     graph(Nodes, _)),
     findall(M, member(node(M, _, _, _, more), Nodes), Mores).
+test(invalid_text, true(sub_string(Dot, _, _, _, "fontcolor=black"))) :-
+    idg_dot(graph([node(pred(user:p/1), 'p/1', 2, 1, table)], []), Dot, _).
+
 :- end_tests(idg_graph).
 
 has_dot :-

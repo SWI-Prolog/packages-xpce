@@ -612,7 +612,7 @@ dot_item(node(Id, Label, Count, Invalid, Kind), Names, Focus, Indent) :-
     counted_nodes(Count, Invalid, Counts),
     node_tooltip(Id, Kind, Counts, Focus, Tooltip),
     (   Invalid > 0
-    ->  Style = ', style=filled, fillcolor="#f4b6b6"'
+    ->  Style = ', style=filled, fillcolor="#f4b6b6", fontcolor=black'
     ;   Style = ''
     ),
     (   Kind == dynamic_table
@@ -810,7 +810,9 @@ idg_item_graphical(node(Id, Label, Count, Invalid, Kind), X, Cluster,
     new(N, graphviz_node(Name)),
     send(N, outline, ShapeName, T),
     (   Invalid > 0
-    ->  send(N?outline, fill, '#f4b6b6')
+    ->  send(N?outline, fill, '#f4b6b6'),
+        send(L1, colour, black),        % also if the theme is dark
+        send(L2, colour, black)
     ;   true
     ),
     finish_part(N, X, Cluster, Tooltip).
