@@ -155,6 +155,11 @@ closing the window ends Prolog and returns a chain of strings. Such a pane
 is not asked ->can_close. If the user agrees, it is sent ->close_confirmed
 with the same argument before the window is destroyed.
 
+If Prolog ends, the list includes the files that have unsaved changes in
+PceEmacs, and the user can choose to save them, to quit without saving or
+to cancel. If a file cannot be saved, the window remains. Closing a tab
+that ends Prolog asks the same question.
+
 
 \section{Where a new pane goes}			\label{sec:paneplacement}
 

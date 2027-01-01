@@ -619,6 +619,25 @@ closing_ends_application(IDE, F:pane_frame, Panes:chain) :->
           get(Other, keep_alive, @on)
         ).
 
+%       The documents of the IDE are the buffers of PceEmacs.  If Prolog
+%       halts, PceEmacs asks what to do with those that are not saved.
+%       Who already asked the user tells so using one of these.
+
+unsaved_documents(_IDE, Names:chain) :<-
+    "Names of the files that have unsaved changes"::
+    (   object(@emacs)
+    ->  get(@emacs?unsaved_buffers, map, @arg1?file?base_name, Names)
+    ;   new(Names, chain)
+    ).
+
+save_documents(_IDE) :->
+    "Save all files that have unsaved changes"::
+    send(@emacs, save_unsaved_buffers).
+
+discard_documents(_IDE) :->
+    "Halt without asking about the current unsaved changes"::
+    send(@emacs, discard_unsaved_buffers).
+
 close_frame(_IDE, F:pane_frame, Prolog:prolog=[bool]) :->
     "Close a window.  Optionally terminate Prolog"::
     send(F, destroy),
