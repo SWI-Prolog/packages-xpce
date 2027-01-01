@@ -890,6 +890,28 @@ filter_keys([P1,P2], View) :-
     wait_until(get(View, mode, wait_user)),
     current(View, P2).
 
+%   Clicking the tree while typing in the filter makes the keys work again.
+
+test(filter_click, [ Before-After-Path == true-false-'1' ]) :-
+    browse(isort([4,1,2,3], _), filter_click(Before, After, Path), _).
+
+filter_click(Before, After, Path, View) :-
+    type_filter(View, "ins"),
+    send(View, filter),
+    filtering(View, Before),
+    get(View, member, stack, Tree),
+    ignore(send(Tree, event, event(ms_left_down, Tree, 1, 1))),
+    ignore(send(Tree, event, event(ms_left_up, Tree, 1, 1))),
+    filtering(View, After),
+    ask(View, source_typed(0'j)),
+    current(View, Path).
+
+filtering(View, Bool) :-
+    (   send(View, filtering)
+    ->  Bool = true
+    ;   Bool = false
+    ).
+
 %   Patterns.  These are applied by Return.  The goals of the proof are
 %   matched, so the last argument is bound.
 

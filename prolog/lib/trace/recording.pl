@@ -1408,7 +1408,20 @@ event(T, Ev:event) :->
         get(T, container, prolog_execution_view, View),
         send(View, source_typed, Ev)
     ->  true
+    ;   send(Ev, is_down)
+    ->  stop_filtering(T),
+        send_super(T, event, Ev)
     ;   send_super(T, event, Ev)
+    ).
+
+%   The tree does not want the keyboard, so clicking it does not take the
+%   keyboard from the filter.
+
+stop_filtering(T) :-
+    (   get(T, container, prolog_recording_view, View),
+        send(View, filtering)
+    ->  send(View, current, T)
+    ;   true
     ).
 
 :- pce_group(popup).
