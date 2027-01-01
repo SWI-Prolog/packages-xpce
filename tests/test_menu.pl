@@ -263,6 +263,21 @@ test(cycle_down_up, [Sels-Log == [c,b]-[c,b]]) :-
     Sels = [S1,S2],
     chain_list(L, Log),
     send(D, destroy).
+%   The list a click opens is operated by keys that are sent to the menu
+test(cycle_click_focusses, Focus == mode) :-
+    new(D, dialog),
+    send(D, append, new(B, button(left))),
+    send(D, append, new(M, menu(mode, cycle))),
+    send_list(M, append, [a,b]),
+    send(D, open),
+    send(D, keyboard_focus, B),
+    get(M, area, area(MX, MY, MW, MH)),
+    X is MX+MW-5,
+    Y is MY+MH//2,
+    nb_setval(test_menu_time, 200000),
+    post(D, ms_left_down, X, Y, 0x10),
+    get(D?keyboard_focus, name, Focus),
+    send(D, destroy).
 
 :- end_tests(menu_keyboard).
 

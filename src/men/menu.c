@@ -1462,7 +1462,10 @@ eventMenu(Menu m, EventObj ev)
       succeed;
     }
 
-    if ( isAEvent(ev, NAME_msLeftDown) && has_focus_ring(m) &&
+				/* A cycle menu needs it for the keys
+				 * that operate the list it opens */
+    if ( isAEvent(ev, NAME_msLeftDown) &&
+	 (has_focus_ring(m) || is_cycle_menu(m)) &&
 	 getKeyboardFocusGraphical((Graphical)m) != ON )
       send(m, NAME_keyboardFocus, ON, EAV);
 
