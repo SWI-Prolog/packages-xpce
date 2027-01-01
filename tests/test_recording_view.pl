@@ -44,6 +44,7 @@ user.
 :- use_module(library(pce)).
 :- autoload(library(swi/table_graph), [table_graph/4]).
 :- use_module(library(plunit)).
+:- use_module(close_frame_util).
 :- use_module(library(apply)).
 :- use_module(library(lists)).
 :- use_module(library(gui_tracer)).
@@ -1078,30 +1079,9 @@ close_window(Tabs, Mode, Asked, View) :-
     get(Frame?tabs?tabs, size, Tabs),
     get(View, mode, Mode),              % still browsing
     close_frame(Frame, close_window, Asked2),
-    Asked is Asked1+Asked2,
+    append(Asked1, Asked2, Questions),
+    length(Questions, Asked),
     \+ object(View).
-
-%   close_frame(+Frame, +Answer, -Count)
-%
-%   Close Frame as the window manager does, pressing Answer in each of the
-%   Count dialogs.
-
-close_frame(Frame, Answer, Count) :-
-    new(Asked, number(0)),
-    new(T, timer(0.1, message(@prolog, press_in_confirm, Answer, Asked))),
-    send(T, start),
-    send(Frame, close),
-    send(T, stop),
-    free(T),
-    get(Asked, value, Count),
-    free(Asked).
-
-press_in_confirm(Answer, Asked) :-
-    get(@display?frames, find, @arg1?label == 'Confirm action', Fr),
-    get(Fr, member, dialog, D),
-    send(Asked, plus, 1),
-    get(D, member, Answer, Button),
-    send(Button, execute).
 
 bold(Goal, Text) :-
     goal_text([Goal], GT),

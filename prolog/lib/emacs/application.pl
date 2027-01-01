@@ -81,6 +81,7 @@
 
 variable(buffer_list,   dict,    get, "List of buffers maintained").
 variable(history,       history, get, "History of visited places").
+variable(discarded,     chain*,  get, "Buffers that need not be saved at exit").
 
 
                  /*******************************
@@ -376,15 +377,45 @@ exit_emacs(Emacs) :-
 
 check_saved_at_exit(BM) :->
     "Check for unsaved buffers when called from exit"::
-    send(BM, save_some_buffers, @on),
-    new(ModifiedItem,
-        and(@arg1?object?file \== @nil,
-            @arg1?object?modified == @on)),
-    (   get(BM?buffer_list, find, ModifiedItem, _)
-    ->  send(@display, confirm, BM, "PceEmacs",
-             'Discard modified buffers?')
-    ;   true
+    (   send(BM, discards_unsaved_buffers)
+    ->  true
+    ;   send(BM, save_some_buffers, @on),
+        (   send(BM?unsaved_buffers, empty)
+        ->  true
+        ;   send(@display, confirm, BM, "PceEmacs",
+                 'Discard modified buffers?')
+        )
     ).
+
+%       If closing a window ends Prolog, the question whether to close the
+%       window includes what to do with the unsaved buffers.
+
+unsaved_buffers(BM, Buffers:chain) :<-
+    "Buffers that have a file and unsaved changes"::
+    get(BM?buffer_list?members, map, @arg1?object, Buffers),
+    send(Buffers, for_all,
+         if(or(@arg1?file == @nil, @arg1?modified == @off),
+            message(Buffers, delete, @arg1))).
+
+save_unsaved_buffers(BM) :->
+    "Save without asking.  Stop and fail if a buffer cannot be saved"::
+    get(BM, unsaved_buffers, Buffers),
+    send(Buffers, for_all, message(@arg1, save)).
+
+discard_unsaved_buffers(BM) :->
+    "Do not ask about the current unsaved buffers at exit"::
+    send(BM, slot, discarded, BM?unsaved_buffers).
+
+%       Only valid once: if something else cancels the halt we must ask
+%       again the next time.
+
+discards_unsaved_buffers(BM) :->
+    "Succeed if the user said to discard all unsaved buffers"::
+    get(BM, discarded, Discarded),
+    Discarded \== @nil,
+    send(BM, slot, discarded, @nil),
+    get(BM, unsaved_buffers, Unsaved),
+    \+ get(Unsaved, find, not(message(Discarded, member, @arg1)), _).
 
 
                  /*******************************
