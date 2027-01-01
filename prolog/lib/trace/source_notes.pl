@@ -35,10 +35,15 @@
 :- module(prolog_source_notes,
           [ clause_notes/3,             % +Clause, +Bindings, -Notes
             goal_notes/3,               % +Clause, +Children, -Notes
-            note_markup/2               % +Text, -Markup
+            note_markup/2,              % +What, -Markup
+            binding_markup/3,           % +Name, +ValueText, -Markup
+            long_value_text/2           % +Value, -Text
           ]).
 :- autoload(library(apply), [foldl/4]).
-:- autoload(library(lists), [member/2, same_length/2, sum_list/2]).
+:- autoload(library(pprint), [print_term/2]).
+:- autoload(term_markup, [data_markup/2, span_markup/3, escape_markup/2]).
+:- autoload(library(lists),
+            [append/3, member/2, same_length/2, sum_list/2]).
 :- autoload(library(pairs), [group_pairs_by_key/2]).
 :- autoload(library(prolog_clause), [read_term_at_line/6]).
 :- autoload(library(prolog_diagnose), [dd_call_site/3, dd_property/2]).
@@ -49,9 +54,17 @@
 
 Create notes that tell the values of variables and results of goals.  These
 are shown behind the lines of the source using class annotation_fragment.
-Notes are terms note(Start, Length, Text), where Start and Length are the
-location in the file.  This library does not use xpce and runs in the thread
-that is being debugged.
+Notes are terms note(Start, Length, What), where Start and Length are the
+location in the file.  What is one of
+
+  - value(Clause, Name, Text, Places)
+    Variable Name of Clause has the value Text.  Places are the start
+    locations of the other occurrences of the variable.
+  - result(Text)
+    Result of a goal.
+
+The notes are created in the thread that is being debugged.  note_markup/2 and
+binding_markup/3 are used by the thread that runs xpce.
 */
 
 %!  clause_notes(+Clause, +Bindings, -Notes) is det.
@@ -66,12 +79,11 @@ clause_notes(Clause, Bindings0, Notes) :-
     numbervars(Named, 0, _, [singletons(true)]),
     (   Named \== [],
         clause_variables(Clause, Variables)
-    ->  findall(note(Start, Length, Text),
+    ->  findall(note(Start, Length, value(Clause,Name,Text,Places)),
                 ( member(Name=Value, Named),
-                  once(member(var(Name,Start), Variables)),
+                  findall(P, member(var(Name,P), Variables), [Start|Places]),
                   atom_length(Name, Length),
-                  value_text(Value, ValueText),
-                  format(string(Text), '~w = ~w', [Name, ValueText])
+                  value_text(Value, Text)
                 ), Notes)
     ;   Notes = []
     ).
@@ -89,23 +101,68 @@ name_unbound([Name=Value|T], Named) =>
     Named = [Name=Value|Named1],
     name_unbound(T, Named1).
 
+%   Text for a single line.  This is cut at the right margin, so there is no
+%   need for a long text.
+
 value_text(Value, Text) :-
-    term_size(Value, Size),
-    Size > 10 000,
-    !,
-    format(string(Text), '<term of ~D cells>', [Size]).
+    too_large(Value, Text),
+    !.
 value_text(Value, Text) :-
+    member(Depth, [8,5,3]),
     term_string(Value, Text0,
                 [ quoted(true), portray(true), numbervars(true),
-                  max_depth(8), spacing(next_argument)
+                  max_depth(Depth), spacing(next_argument)
                 ]),
+    single_line(Text0, Text),
+    string_length(Text, Len),
+    (   Len =< 200
+    ->  true
+    ;   Depth == 3
+    ),
+    !.
+
+single_line(Text0, Text) :-
     split_string(Text0, "\n\r", " \t", Lines),
-    atomic_list_concat(Lines, ' ', Text1),
-    (   sub_atom(Text1, 0, 200, After, Start),
-        After > 0
-    ->  string_concat(Start, "...", Text)
-    ;   Text = Text1
+    atomic_list_concat(Lines, ' ', Atom),
+    atom_string(Atom, Text).
+
+too_large(Value, Text) :-
+    term_size(Value, Size),
+    Size > 10 000,
+    format(string(Text), '<term of ~D cells>', [Size]).
+
+%!  long_value_text(+Value, -Text) is det.
+%
+%   Text for a tooltip.  This uses several lines if needed.
+
+long_value_text(Value, Text) :-
+    too_large(Value, Text),
+    !.
+long_value_text(Value0, Text) :-
+    copy_term(Value0, Value, _),
+    numbervars(Value, 0, _, [singletons(true)]),
+    with_output_to(
+        string(Text0),
+        print_term(Value,
+                   [ output(current_output), right_margin(80),
+                     write_options([ quoted(true), portray(true),
+                                     numbervars(true), max_depth(25),
+                                     spacing(next_argument)
+                                   ])
+                   ])),
+    split_string(Text0, "\n", "", Lines),
+    length(Lines, Count),
+    (   Count > 40
+    ->  length(First, 40),
+        append(First, _, Lines),
+        append(First, ["..."], Shown),
+        atomics_to_string(Shown, "\n", Text)
+    ;   Text = Text0
     ).
+
+atomics_to_string(List, Sep, String) :-
+    atomic_list_concat(List, Sep, Atom),
+    atom_string(Atom, String).
 
 %!  goal_notes(+Clause, +Children, -Notes) is det.
 %
@@ -120,7 +177,7 @@ goal_notes(Clause, Children, Notes) :-
             ), Pairs0),
     keysort(Pairs0, Pairs),
     group_pairs_by_key(Pairs, Groups),
-    findall(note(Start, Length, Text),
+    findall(note(Start, Length, result(Text)),
             ( member(range(Start,End)-Calls, Groups),
               Length is End-Start,
               calls_text(Calls, Text)
@@ -217,13 +274,23 @@ args_variables_at([Pos|PosT], [Arg|ArgT], Vars, Tail) =>
     term_variables_at(Pos, Arg, Vars, Vars1),
     args_variables_at(PosT, ArgT, Vars1, Tail).
 
-%!  note_markup(+Text, -Markup) is det.
+%!  note_markup(+What, -Markup) is det.
 %
-%   Escape Text for use as markup.
+%   Markup shows a note behind a line.
 
-note_markup(Text, Markup) :-
-    foldl(replace, ["&"-"&amp;","<"-"&lt;",">"-"&gt;"], Text, Markup).
+note_markup(value(_Clause,Name,Text,_), Markup) =>
+    binding_markup(Name, Text, Markup0),
+    span_markup([italic], Markup0, Markup).
+note_markup(result(Text), Markup) =>
+    escape_markup(Text, Markup0),
+    span_markup([italic], Markup0, Markup).
 
-replace(From-To, Text0, Text) :-
-    split_string(Text0, From, "", Parts),
-    atomic_list_concat(Parts, To, Text).
+%!  binding_markup(+Name, +Text, -Markup) is det.
+%
+%   Markup shows that variable Name has the value Text.
+
+binding_markup(Name, Text, Markup) :-
+    atom_string(Name, NameText),
+    data_markup(NameText, NameMarkup),
+    data_markup(Text, TextMarkup),
+    atomics_to_string([NameMarkup, TextMarkup], " = ", Markup).

@@ -59,6 +59,8 @@
 :- use_module(library(pce_template)).
 :- use_module(emacs_debug_modes).
 :- use_module(library(apply)).
+:- autoload(library(lists), [member/2]).
+:- autoload(library(pce_util), [chain_list/2]).
 :- use_module(library(broadcast)).
 :- use_module(library(listing)).
 :- use_module(library(option)).
@@ -386,11 +388,33 @@ mark_range(V, From:int, To:int, Style:name) :->
     get(V, container, prolog_execution_view, Tracer),
     new(_, trace_hyper(Tracer, F, fragment, tracer)).
 
-note(V, Start:int, Length:int, Markup:string) :->
-    "Show Markup behind the line, until we show something else"::
-    new(A, annotation_fragment(V, Start, Length, Markup)),
+note(V, Note:fragment) :->
+    "Show Note, a fragment, until we show something else"::
     get(V, container, prolog_execution_view, Tracer),
-    new(_, trace_hyper(Tracer, A, fragment, tracer)).
+    new(_, trace_hyper(Tracer, Note, fragment, tracer)).
+
+%   The fragment is not a visual.  It may use the pointer to show details in a
+%   tooltip by defining <-help_message.  The colour fragments do not have this.
+
+help_message(V, What:{tag,summary}, Ev:[event],
+             Msg:'string|graphical') :<-
+    "Tooltip for the annotation or the text below the pointer"::
+    (   Ev \== @default,
+        fragment_at(V, Ev, F),
+        send(F, has_get_method, help_message),
+        get(F, help_message, What, Msg0)
+    ->  Msg = Msg0
+    ;   get_super(V, help_message, What, Ev, Msg)
+    ).
+
+fragment_at(V, Ev, F) :-
+    get(V?text_image, annotation, Ev, F).
+fragment_at(V, Ev, F) :-
+    get(V?text_image, index, Ev, Index),
+    get(V?text_buffer, find_all_fragments,
+        message(@arg1, overlap, Index), Chain),
+    chain_list(Chain, List),
+    member(F, List).
 
 show_line(V, File:'name|emacs_buffer', Line:int, Style:name) :->
     "Show numbered line"::

@@ -257,6 +257,7 @@ endif()
 set(XPCE_DATA_prolog_lib_trace browse.pl browse_xref.pl clause.pl
     emacs_debug_modes.pl exceptions.pl goal_text.pl gui.pl pltracer.hlp pprint.pl
     query.pl README recording.pl settings.pl source.pl source_notes.pl stack.pl status.pl
+    term_markup.pl
     test.pl
     trace.pl util.pl viewterm.pl)
 

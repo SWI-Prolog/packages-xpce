@@ -191,12 +191,32 @@ unqualified(Text0, Text) :-
     atomic_list_concat(Parts, 'test_recording_view:', Text0),
     atomic_list_concat(Parts, Text).
 
+%   Notes as Word-Text, where Word is the first word of the line.
+
+notes(View, Notes) :-
+    get(View?source, text_buffer, TB),
+    get(TB, annotations, Chain),
+    chain_list(Chain, List),
+    findall(Start-(Word-Text),
+            ( member(A, List),
+              get(A?text, value, Text),
+              get(A, start, Start),
+              get(TB, scan, Start, line, 0, start, SOL),
+              get(TB, scan, SOL, line, 0, end, EOL),
+              get(TB?contents, sub, SOL, EOL, Line),
+              get(Line, value, LineText),
+              split_string(LineText, " ", " ", [Word0|_]),
+              atom_string(Word, Word0)
+            ), Pairs0),
+    keysort(Pairs0, Pairs),
+    pairs_values(Pairs, Notes).
+
 bindings(View, Text) :-
-    get(View, member, bindings, B),
-    get(B?text_buffer?contents, value, Text0),
-    split_string(Text0, "\t\n ", "", Parts0),
-    exclude(==(""), Parts0, Parts),
-    atomic_list_concat(Parts, ' ', Text).
+    notes(View, Notes),
+    pairs_values(Notes, Values),
+    atomic_list_concat(Values, ' ', Text).
+
+text_goal(X) :- atom_length(X, _).
 
 :- begin_tests(recording_view).
 
@@ -215,7 +235,7 @@ test(browse, [ Seen == [ top, '1', '1.1', '1.2', '1', top ]-
                        [ 'isort([1, 2, 3], [1, 2, 3])',
                          'insert(4, [1, 2, 3], [1, 4, 2, 3])'
                        ]-
-                       'H = 1 T = L0 = [2, 3] L = [1, 2, 3]'
+                       'H = 1 T = [2, 3] L = [1, 2, 3] L0 = [2, 3]'
              ]) :-
     browse(isort([4,1,2,3], _), browse(Seen), _).
 
@@ -281,6 +301,7 @@ marks(View, Marks) :-
             ( member(Hyper, List),
               get(Hyper, to, Fragment),
               \+ send(Fragment, instance_of, annotation_fragment),
+              \+ send(Fragment, instance_of, prolog_value_occurrence),
               get(Fragment, style, Style),
               get(Fragment?string, value, Text)
             ), Marks0),
@@ -319,26 +340,6 @@ call_notes(N1, N2, N3, View) :-
     send(View, show_source),
     notes(View, N3).
 
-%   Notes as Word-Text, where Word is the first word of the line.
-
-notes(View, Notes) :-
-    get(View?source, text_buffer, TB),
-    get(TB, annotations, Chain),
-    chain_list(Chain, List),
-    findall(Start-(Word-Text),
-            ( member(A, List),
-              get(A?text, value, Text),
-              get(A, start, Start),
-              get(TB, scan, Start, line, 0, start, SOL),
-              get(TB, scan, SOL, line, 0, end, EOL),
-              get(TB?contents, sub, SOL, EOL, Line),
-              get(Line, value, LineText),
-              split_string(LineText, " ", " ", [Word0|_]),
-              atom_string(Word, Word0)
-            ), Pairs0),
-    keysort(Pairs0, Pairs),
-    pairs_values(Pairs, Notes).
-
 %   Proofs show the clause and built-in predicates show the call.
 
 test(definition, [ Labels == ['Clause 3 of insert/3']-['Called from insert/3'] ]) :-
@@ -353,14 +354,91 @@ definition_proof([L1]-[L2], View) :-
     assertion(get(View, shown_source, call)),
     source_label(D, call, L2).
 
-test(value, [ Value == [1,2,3] ]) :-
-    browse(isort([4,1,2,3], _), value(Value), _).
+test(value, [ Value == [2,3] ]) :-
+    browse(isort([4,1,2,3], _), value('T', Value), _).
+test(value, [ Value == 1 ]) :-          % clause tried by a call
+    browse(graded, call_value('X', Value), _).
 
-value(Value, View) :-
-    get(View, member, bindings, B),
+value(Name, Value, View) :-
+    ask(View, request(move(path('1')))),
     get(View, thread, Thread),
     assertion(\+ thread_self(Thread)),
-    get(B, argument_value, 2, Value).
+    value_annotation(View, Name, A),
+    get(A, value, Value).
+
+call_value(Name, Value, View) :-
+    ask(View, request(move(path('1')))),
+    value_annotation(View, Name, A),
+    get(A, value, Value).
+
+value_annotation(View, Name, A) :-
+    get(View?source, text_buffer, TB),
+    get(TB?annotations, find,
+        and(message(@arg1, instance_of, prolog_value_annotation),
+            @arg1?name == Name),
+        A).
+
+%   The tooltip and the popup are the same for all occurrences.
+
+test(tooltip, [ Text-Same-Count == 'T = [2, 3]'-true-1 ]) :-
+    browse(isort([4,1,2,3], _), tooltip('T', Text, Same, Count), _).
+
+tooltip(Name, Text, Same, Count, View) :-
+    ask(View, request(move(path('1')))),
+    value_annotation(View, Name, A),
+    get(A, help_message, tag, Tip),
+    get(Tip?graphicals?head, text, String),
+    get(String, value, Text),
+    get(View?source?text_buffer, find_all_fragments,
+        and(message(@arg1, instance_of, prolog_value_occurrence),
+            @arg1?annotation == A), Chain),
+    get(Chain, size, Count),
+    get(Chain, head, Occurrence),
+    get(Occurrence, popup, Popup),
+    (   get(Occurrence, help_message, tag, Tip),
+        get(A, popup, Popup)
+    ->  Same = true
+    ;   Same = false
+    ).
+
+test(copy_value, [ Text == '[2,3]' ]) :-
+    browse(isort([4,1,2,3], _), copy_value('T', Text), _).
+
+copy_value(Name, Text, View) :-
+    ask(View, request(move(path('1')))),
+    value_annotation(View, Name, A),
+    send(A, copy_value),
+    get(@display, paste, clipboard, String),
+    get(String, value, Text).
+
+test(colours, [ Tree-Note == true-true ]) :-
+    browse(text_goal('A b'), colours(Tree, Note), _).
+
+colours(Tree, Note, View) :-
+    goal_markup(View, '1', Markup),    % top is selected
+    coloured(Markup, '\'A b\'', quoted_atom, Tree),
+    prolog_term_markup:data_markup("f('A b')", Markup2),
+    coloured(Markup2, '\'A b\'', quoted_atom, Note).
+
+goal_markup(View, Path, Markup) :-
+    get(View, member, stack, Tree),
+    get(Tree, node, Path, Node),
+    get(Node?image?graphicals, find,
+        message(@arg1, instance_of, goal_text), Label),
+    get(Label?markup, value, Markup).
+
+coloured(Markup, Text, Class, Bool) :-
+    format(atom(Span), 'foreground="syntax_~w">~w<', [Class, Text]),
+    (   sub_atom(Markup, _, _, _, Span)
+    ->  Bool = true
+    ;   Bool = false
+    ).
+
+test(goal_term, [ Goal = _:isort([1,2,3], [1,2,3]) ]) :-
+    browse(isort([4,1,2,3], _), goal_term(Goal), _).
+
+goal_term(Goal, View) :-                % need not be the current goal
+    get(prolog_recorded_goal(View, '1'), value, Goal).
 
 test(no_goal, [ Path-Goals == top-[] ]) :-
     browse(num(1), no_goal(Path, Goals), _).

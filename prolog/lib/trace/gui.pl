@@ -476,7 +476,8 @@ the live tracer.  A subclass must define
     waiting.
   - ->refresh_bindings and ->copy_goal, used from the menu.
 
-and may define <-create_bindings.
+and may define <-create_bindings.  If this fails there is no window for the
+bindings.
 */
 
 :- pce_begin_class(prolog_execution_view, tool_pane,
@@ -506,14 +507,18 @@ initialise(F, Name:name, Level:int, Thread:'int|name') :->
     %  in, so that they share a row and the source goes across the bottom
     %  rather than under the bindings alone.
 
-    get(F, create_bindings, V),
-    send(V, label, 'Bindings'),
-    send(V, name, bindings),
     get(F, create_navigator, S),
     send(S, name, stack),
-    send(S, right, V),
-    send(V, below, D),
-    send(new(Src, prolog_source_view), below, V),
+    (   get(F, create_bindings, V)
+    ->  send(V, label, 'Bindings'),
+        send(V, name, bindings),
+        send(S, right, V),
+        send(V, below, D),
+        Above = V
+    ;   send(S, below, D),
+        Above = S
+    ),
+    send(new(Src, prolog_source_view), below, Above),
     send(F, source, Src).
 
 unlink(F) :->
@@ -637,8 +642,10 @@ clear(F, Content:[bool]) :->
     ignore(send(F, send_hyper, fragment, free)),
     get(F, member, stack, StackView),
     send(StackView, clear),
-    get(F, member, bindings, BindingView),
-    send(BindingView, clear, Content).
+    (   get(F, member, bindings, BindingView)
+    ->  send(BindingView, clear, Content)
+    ;   true
+    ).
 
 %       One popup of my own on the bar of the window I am in.  Its four
 %       menus were named tool, edit, view and compile, which are names an

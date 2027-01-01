@@ -35,13 +35,13 @@
 :- module(goal_text, []).
 :- use_module(library(pce)).
 :- use_module(library(help_message)).
-:- autoload(library(apply), [foldl/4]).
 :- autoload(library(lists), [member/2, nth0/3]).
 :- autoload(library(pairs), [pairs_keys_values/3]).
-:- autoload(library(pce_theme),
-            [ ensure_theme_colours/0, syntax_colour_name/3 ]).
-:- autoload(library(prolog_colour),
-            [ prolog_colourise_query/3, syntax_colour/2 ]).
+:- autoload(library(pce_theme), [syntax_colour_name/3]).
+:- autoload(term_markup,
+            [ syntax_colours/0, goal_ranges/3, ranges_markup/4, span_markup/3,
+              escape_markup/2
+            ]).
 
 /** <module> Show a goal with syntax highlighting
 
@@ -122,16 +122,16 @@ update(GT) :->
         get(GT, warning, Warning),
         remark_attributes(Warning, RemarkAttributes)
     ),
-    goal_markup(Goal, Start, Ranges1, GoalMarkup),
+    ranges_markup(Goal, Start, Ranges1, GoalMarkup),
     get(GT, prefix, Prefix),
     extra_markup(Prefix, '~w ', [], PrefixMarkup),
     get(GT, remark, Remark),
     extra_markup(Remark, '  (~w)', RemarkAttributes, RemarkMarkup),
     atomics_to_string([PrefixMarkup,GoalMarkup,RemarkMarkup], Markup0),
     (   get(GT, inverted, @on)
-    ->  span([ foreground(ui_selection_foreground),
-               background(ui_selection_background)
-             ], Markup0, Markup)
+    ->  span_markup([ foreground(ui_selection_foreground),
+                      background(ui_selection_background)
+                    ], Markup0, Markup)
     ;   Markup = Markup0
     ),
     send(GT, markup, Markup).
@@ -143,105 +143,16 @@ extra_markup(@nil, _, _, Markup) =>
 extra_markup(String, Format, Attributes, Markup) =>
     get(String, value, Text),
     format(string(Text1), Format, [Text]),
-    escape(Text1, Escaped),
-    span(Attributes, Escaped, Markup).
+    escape_markup(Text1, Escaped),
+    span_markup(Attributes, Escaped, Markup).
 
 remark_attributes(@on, [foreground(ui_warning)]).
 remark_attributes(@off, [foreground(Name)]) :-
     syntax_colour_name(comment(_), colour, Name).
 
-%!  syntax_colours is det.
-%
-%   Create the syntax colours.  This is too slow to do for each goal.  Once
-%   these exist, apply_theme/1 maintains them.
-
-:- dynamic have_syntax_colours/0.
-
-syntax_colours :-
-    have_syntax_colours,
-    !.
-syntax_colours :-
-    syntax_colour(var, _),              % autoload library(prolog_colour)
-    !,
-    ensure_theme_colours,
-    assertz(have_syntax_colours).
-
 bold_range(Ranges, B, E) :-
     member(range(B,E,Attributes), Ranges),
     memberchk(bold, Attributes).
-
-%!  goal_ranges(+Goal:string, -Start, -Ranges) is det.
-%
-%   Ranges is a list range(Start,End,Attributes).  Attributes is a list holding
-%   `bold`, foreground(Colour) and background(Colour).  Start is the start of
-%   the goal without its module.
-
-goal_ranges(Goal, Start, Ranges) :-
-    State = ranges([]),
-    prolog_colourise_query(Goal, module(user), add_range(State)),
-    arg(1, State, Found0),
-    sort(1, @<, Found0, Found),
-    (   memberchk(found(_,_,syntax_error(_,_)), Found)
-    ->  plain_ranges(Goal, Start, Ranges)
-    ;   (   Found = [found(0,End,module(_))|_]
-        ->  Start is End+1
-        ;   Start = 0
-        ),
-        findall(range(B,E,Attributes),
-                ( member(found(B,E,Class), Found),
-                  B >= Start,
-                  class_attributes(Class, Attributes)
-                ), Ranges)
-    ).
-
-add_range(State, Class, Start, Length) :-
-    (   leaf_class(Class)
-    ->  End is Start+Length,
-        arg(1, State, Found),
-        duplicate_term(Class, Copy),
-        nb_setarg(1, State, [found(Start,End,Copy)|Found])
-    ;   true
-    ).
-
-%   Classes that do not contain others.
-
-leaf_class(goal(_,_)).
-leaf_class(module(_)).
-leaf_class(syntax_error(_,_)).
-leaf_class(var).
-leaf_class(singleton).
-leaf_class(quoted_atom).
-leaf_class(string).
-leaf_class(codes).
-leaf_class(chars).
-leaf_class(rational(_)).
-
-%   Whether a predicate is undefined, etc. depends on the module.  As we do not
-%   know this, only use the colour for built-in predicates.
-
-class_attributes(goal(built_in,_), Attributes) =>
-    syntax_colour_name(goal(built_in,_), colour, Name),
-    Attributes = [bold,foreground(Name)].
-class_attributes(goal(_,_), Attributes) =>
-    Attributes = [bold].
-class_attributes(rational(_), Attributes) =>
-    syntax_colour_name(rational(_), colour, Name),
-    Attributes = [foreground(Name)].
-class_attributes(singleton, Attributes) =>
-    class_attributes(var, Attributes).
-class_attributes(Class, Attributes) =>
-    syntax_colour(Class, Style),
-    memberchk(colour(_), Style),
-    syntax_colour_name(Class, colour, Name),
-    Attributes = [foreground(Name)].
-
-%   We cannot read the goal, e.g., due to operators or portray/1.
-
-plain_ranges(Goal, 0, [range(0,End,[bold])]) :-
-    (   sub_string(Goal, End, _, _, "(")
-    ->  true
-    ;   string_length(Goal, End)
-    ).
 
 %!  match_range(+Goal, +Text, +Start, -B, -E) is det.
 %
@@ -273,51 +184,3 @@ no_space(Text, Codes, Places) :-
     string_codes(Text, All),
     findall(I-C, ( nth0(I, All, C), \+ memberchk(C, `\s\t\n`) ), Pairs),
     pairs_keys_values(Pairs, Places, Codes).
-
-%!  goal_markup(+Goal, +Start, +Ranges, -Markup) is det.
-%
-%   Split Goal at the start and end of all ranges.
-
-goal_markup(Goal, Start, Ranges, Markup) :-
-    string_length(Goal, End),
-    findall(P, ( member(P, [Start,End])
-               ; member(range(B,E,_), Ranges), ( P = B ; P = E )
-               ), Points0),
-    sort(Points0, Points),
-    parts(Points, Goal, Ranges, Parts),
-    atomics_to_string(Parts, Markup).
-
-parts([B,E|T], Goal, Ranges, [Part|Parts]) :-
-    !,
-    Len is E-B,
-    sub_string(Goal, B, Len, _, Text),
-    escape(Text, Escaped),
-    findall(A, ( member(range(B1,E1,As), Ranges),
-                 B1 =< B, E1 >= E,
-                 member(A, As)
-               ), Attributes),
-    span(Attributes, Escaped, Part),
-    parts([E|T], Goal, Ranges, Parts).
-parts(_, _, _, []).
-
-span([], Text, Markup) =>
-    Markup = Text.
-span(Attributes, Text, Markup) =>
-    findall(S, ( member(A, Attributes), span_attribute(A, S) ), Parts0),
-    sort(Parts0, Parts),
-    atomics_to_string(Parts, AttText),
-    format(string(Markup), '<span~w>~w</span>', [AttText, Text]).
-
-span_attribute(bold, ' weight="bold"').
-span_attribute(foreground(Name), S) :-
-    format(atom(S), ' foreground="~w"', [Name]).
-span_attribute(background(Name), S) :-
-    format(atom(S), ' background="~w"', [Name]).
-
-escape(Text, Escaped) :-
-    foldl(replace, ["&"-"&amp;","<"-"&lt;",">"-"&gt;"], Text, Escaped).
-
-replace(From-To, Text0, Text) :-
-    split_string(Text0, From, "", Parts),
-    atomic_list_concat(Parts, To, Atom),
-    atom_string(Atom, Text).

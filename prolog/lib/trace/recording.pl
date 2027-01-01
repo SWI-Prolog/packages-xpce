@@ -46,9 +46,12 @@
 :- use_module(gui).
 :- use_module(util).
 :- use_module(goal_text, []).
-:- autoload(source_notes, [clause_notes/3, goal_notes/3, note_markup/2]).
+:- autoload(source_notes,
+            [ clause_notes/3, goal_notes/3, note_markup/2, binding_markup/3,
+              long_value_text/2
+            ]).
 :- autoload(library(aggregate), [aggregate_all/3]).
-:- autoload(library(lists), [append/3, last/2, member/2, nth1/3]).
+:- autoload(library(lists), [append/3, last/2, member/2, memberchk/2, nth1/3]).
 :- autoload(library(pairs), [pairs_values/2]).
 :- autoload(library(prolog_ddebug_session),
             [ dd_session/3, dd_current/2, dd_current_children/2, dd_move/3, dd_describe/3,
@@ -61,14 +64,13 @@
             ]).
 :- autoload(library(listing), [portray_clause/2]).
 :- autoload(library(pce_emacs), [start_emacs/0]).
-:- autoload(library(terms), [term_size/2]).
 
 /** <module> Browse recorded goals in the GUI tracer
 
 This is the window of gddebug/1.  It shows goals that are recorded by
 library(prolog_proof) and library(prolog_proof_search).  As the tracer, it
-shows the goals, the source and the variables, but one can go in any
-direction.
+shows the goals and the source, but one can go in any direction.  The values
+of the variables are behind the lines of the source.
 
 The recorded data and the session (see library(prolog_ddebug_session)) are
 on the stacks of the thread that recorded the goal.  It is large, and going
@@ -385,7 +387,7 @@ next_request(View, Request) :-
 %     - definition
 %       How to show the definition in the source window.  This is a dict
 %       with keys `source`, `label` and `notes`.  The latter is a list
-%       note(Start, Length, Text) to show behind the lines.  See
+%       note(Start, Length, What) to show behind the lines.  See
 %       clause_notes/3.  The source is one of
 %       range(File, CharA, CharZ, Style), line(File, Line, Style) or
 %       clauses(File, Marks), where Marks is a list
@@ -393,9 +395,6 @@ next_request(View, Request) :-
 %       we have no source.
 %     - call
 %       As `definition` for the goal in the clause that called it.
-%     - variables
-%       One of bindings(List) or arguments(List), using the format of
-%       `prolog_bindings_view ->bindings`.
 %     - next, message
 %     - tables
 %       Result of dd_tabled/4 if we do not show all goals.
@@ -412,10 +411,8 @@ description(State, View, Description) :-
     dd_current_children(Session, Children),
     node_definition(Node, Children, Style, View, Definition),
     node_call(Node, Style, View, Call),
-    node_variables(Node, Variables),
     Description1 = Description0.put(#{ definition:Definition,
                                        call:Call,
-                                       variables:Variables,
                                        next:State.next,
                                        message:State.message
                                      }),
@@ -551,68 +548,34 @@ result_style(failed,    fail).
 result_style(raised,    exception).
 result_style(undefined, undefined).
 
-%   Variables of the clause or, if there is no clause, the arguments.  We
-%   get the value of large terms if the user asks for details.
-
-node_variables(Node, Variables) :-
-    node_values(Node, Type, Values0),
-    copy_term(Values0, Values1),
-    limit_values(Values1, Values),
-    (   Type == bindings,
-        setting(cluster_variables, true)
-    ->  cluster_bindings(Values, Clustered),
-        Variables = bindings(Clustered)
-    ;   Variables =.. [Type,Values]
-    ).
-
-node_values(Node, bindings, Values) :-
-    dd_bindings(Node, Bindings),
-    !,
-    findall(Name:I, nth1(I, Bindings, Name=_), Ids),
-    named_values(Ids, Bindings, Values).
-node_values(Node, arguments, Values) :-
-    dd_goal(Node, Goal0),
-    strip_module(Goal0, _, Goal),
-    (   compound(Goal)
-    ->  compound_name_arguments(Goal, _, Args)
-    ;   Args = []
-    ),
-    argument_values(Args, 1, Values).
-
-named_values([], [], []).
-named_values([Id|T0], [_=Value|T1], [Id=Value|T]) :-
-    named_values(T0, T1, T).
-
-argument_values([], _, []).
-argument_values([Value|T0], I, [[I:I]=Value|T]) :-
-    I2 is I+1,
-    argument_values(T0, I2, T).
-
-limit_values([], []).
-limit_values([Id=Value0|T0], [Id=Value|T]) :-
-    limit_value(Value0, Value),
-    limit_values(T0, T).
-
-limit_value(Value0, Value) :-
-    term_size(Value0, Size),
-    (   Size =< 10 000
-    ->  Value = Value0
-    ;   format(string(Value), '<term of ~D cells>', [Size])
-    ).
-
-%!  argument_value(+I, -Value) is semidet.
+%!  variable_value(+Clause, +Name, -Value) is semidet.
 %
-%   Value is the value of the I-th variable of the current node.  Runs in
-%   the thread that is being debugged while this waits for a request.
+%   Value is the value of the variable Name of Clause for the current node.
+%   Runs in the thread that is being debugged while this waits for a request.
 
-argument_value(I, Value) :-
+variable_value(Clause, Name, Value) :-
     b_getval(prolog_recording, State),
     dd_current(State.session, Node),
-    node_values(Node, _, Values),
-    member(Id=Value0, Values),
-    value_index(Id, I),
-    !,
-    Value = Value0.
+    (   dd_clause(Node, Clause)
+    ->  dd_bindings(Node, Bindings)
+    ;   dd_current_children(State.session, Children),
+        dd_clause_bindings(Node, Children, Clause, Bindings)
+    ),
+    memberchk(Name=Value, Bindings).
+
+variable_text(Clause, Name, Text) :-
+    variable_value(Clause, Name, Value),
+    long_value_text(Value, Text).
+
+%!  goal_term(+Path, -Goal) is semidet.
+%
+%   Goal of the node Path.  Runs in the thread that is being debugged.
+
+goal_term(Path, Goal) :-
+    b_getval(prolog_recording, State),
+    dd_move(path(Path), State.session, Session),
+    dd_current(Session, Node),
+    dd_goal(Node, Goal).
 
 %!  residual_program(+Path, -Clauses) is semidet.
 %
@@ -624,9 +587,6 @@ residual_program(Path, Clauses) :-
     dd_move(path(Path), State.session, Session),
     dd_current(Session, Node),
     dd_residual_program(Node, Clauses).
-
-value_index([_:I0], I) => I = I0.
-value_index(_:I0, I)   => I = I0.
 
 
                 /*******************************
@@ -672,11 +632,12 @@ create_buttons(_F, D:prolog_recording_buttons) :<-
 create_navigator(_F, T:prolog_recording_tree) :<-
     "The recorded goals"::
     new(T, prolog_recording_tree),
+    send(T, size, size(600,250)),
     send(T, label, 'Goals').
 
-create_bindings(_F, B:prolog_recording_bindings) :<-
-    "Variables of the clause of the current goal"::
-    new(B, prolog_recording_bindings).
+create_bindings(_F, _:prolog_bindings_view) :<-
+    "No window: values are shown in the source"::
+    fail.
 
 pane_label(F, Label:name) :<-
     "What my tab is called"::
@@ -848,6 +809,38 @@ apply_filter(F) :->
     ;   true
     ).
 
+details(F) :->
+    "Show the value of the variable at the caret or the current goal"::
+    get(F, source, V),
+    get(V, caret, Caret),
+    (   get(V?text_buffer, find_fragment,
+            and(message(@arg1, has_send_method, view_value),
+                message(@arg1, overlap, Caret)),
+            Fragment)
+    ->  send(Fragment, view_value)
+    ;   send(F, view_goal)
+    ).
+
+view_goal(F, Path:[name]) :->
+    "Show a goal in the term viewer"::
+    get(F, member, stack, Tree),
+    (   Path == @default
+    ->  get(Tree, current, ThePath)
+    ;   ThePath = Path
+    ),
+    (   \+ get(F, mode, wait_user)
+    ->  send(F, report, warning, 'Busy')
+    ;   new(Source, prolog_recorded_goal(F, ThePath)),
+        get(Source, value, Goal)
+    ->  get(Tree, goal_text, ThePath, Comment),
+        view_term(Goal, [ label('Goal'),
+                          comment(Comment),
+                          source_object(Source),
+                          expose(true)
+                        ])
+    ;   send(F, report, warning, 'Could not get this goal')
+    ).
+
 residual(F, Path:[name]) :->
     "Show the residual program for an undefined goal"::
     get(F, member, stack, Tree),
@@ -876,8 +869,10 @@ refresh_bindings(F) :->
 
 copy_goal(F) :->
     "Copy the current goal"::
-    get(F, member, bindings, Bindings),
-    get(Bindings, goal, Goal),
+    get(F, member, stack, Tree),
+    get(Tree, current, Path),
+    Path \== @nil,
+    get(Tree, goal_text, Path, Goal),
     send(@display, copy, Goal),
     send(F, report, inform, 'Copied goal to clipboard').
 
@@ -887,7 +882,6 @@ show_goal(F, Description:prolog) :->
     "Show a goal as described by description/3"::
     get(F, member, stack, Tree),
     send(Tree, show_goal, Description),
-    show_variables(Description, F),
     Sources = #{definition:Description.definition, call:Description.call},
     send(F, slot, sources, Sources),
     send(F, update_source),
@@ -985,17 +979,6 @@ tables_status(Tables, Result, Matches, Text) :-
     ;   Text = Text0
     ).
 
-show_variables(Description, F) :-
-    get(F, member, bindings, B),
-    send(B, clear),
-    send(B, goal, Description.goal),
-    (   Description.variables = bindings(List)
-    ->  send(B, label, 'Bindings')
-    ;   Description.variables = arguments(List),
-        send(B, label, 'Arguments')
-    ),
-    send(B, bindings, List).
-
 show_source(range(File, CharA, CharZ, Style), F) =>
     send(F, show_range, File, CharA, CharZ, Style).
 show_source(line(File, Line, Style), F) =>
@@ -1016,10 +999,19 @@ show_source(none, F) =>
 
 show_notes(Notes, F) :-
     get(F, source, V),
-    forall(member(note(Start, Length, Text), Notes),
-           ( note_markup(Text, Markup),
-             send(V, note, Start, Length, Markup)
-           )).
+    forall(member(Note, Notes), show_note(Note, V)).
+
+show_note(note(Start, Length, What), V) :-
+    note_markup(What, Markup),
+    (   What = value(Clause, Name, _, Places)
+    ->  new(A, prolog_value_annotation(V, Start, Length, Markup,
+                                       Name, Clause)),
+        send(V, note, A),
+        forall(member(Place, Places),
+               send(V, note,
+                    prolog_value_occurrence(V, Place, Length, A)))
+    ;   send(V, note, annotation_fragment(V, Start, Length, Markup))
+    ).
 
 other_source(definition, call).
 other_source(call, definition).
@@ -1071,7 +1063,7 @@ recording_button(+interrupt,   [0'i],                'interrupt.svg',
                  'Stop running a goal').
 recording_button(gap,          -,                    -, -).
 recording_button(+details,     [0'v],                'details.svg',
-                 'Show value of the selected variable').
+                 'Show value of the variable at the caret or the goal').
 recording_button(+residual,    [0'r],                'residual.svg',
                  'Show residual program of undefined goal').
 recording_button(+terminal,    [0'B],                'terminal.svg',
@@ -1223,6 +1215,8 @@ popup(T, Id:name, Popup:popup) :<-
                 menu_item(show_all_calls,
                           message(View, search, Id),
                           condition := message(T, can_search, Id)),
+                menu_item(view_goal,
+                          message(View, view_goal, Id)),
                 menu_item(copy_goal,
                           message(View, copy_goal), @default, @on),
                 menu_item(filter_below_this_goal,
@@ -2181,28 +2175,156 @@ button_typed(D, Typed:'event|event_id') :->
                 *            VALUES            *
                 *******************************/
 
-:- pce_begin_class(prolog_recording_bindings, prolog_bindings_view,
-                   "Variables of a recorded goal").
+:- pce_global(@prolog_value_popup, make_value_popup).
 
-class_variable(size, size, size(35,11), "Initial size").
+make_value_popup(P) :-
+    new(P, popup),
+    send_list(P, append,
+              [ menu_item(view_value, message(@arg1, view_value)),
+                menu_item(copy_value, message(@arg1, copy_value))
+              ]).
 
-variable(goal, string*, both, "Text of the goal I show the variables of").
+:- pce_begin_class(prolog_value_annotation, annotation_fragment,
+                   "Value of a variable of a recorded goal").
 
-check_goal(B) :->
-    "We can only ask for values if the thread waits for us"::
-    (   get(B, container, prolog_recording_view, View),
-        get(View, mode, wait_user)
+variable(name,    name,       get, "Name of the variable").
+variable(clause,  prolog,     get, "Clause of the variable").
+variable(tooltip, figure*,    get, "Shows the value").
+
+initialise(A, TB:text_buffer, Start:int, Length:int, Markup:string,
+           Name:name, Clause:prolog) :->
+    send_super(A, initialise, TB, Start, Length, Markup),
+    send(A, slot, name, Name),
+    send(A, slot, clause, Clause).
+
+unlink(A) :->
+    "The tooltip may be visible"::
+    get(A, tooltip, Tip),
+    (   Tip == @nil
     ->  true
-    ;   send(B, report, warning, 'Busy'),
-        fail
+    ;   free(Tip)
+    ),
+    send_super(A, unlink).
+
+view(A, View:prolog_recording_view) :<-
+    "Window that shows me"::
+    get(A, hypered, tracer, View).
+
+value(A, Value:prolog) :<-
+    "Ask the debugged thread for the value"::
+    get(A, name, Name),
+    get(A, clause, Clause),
+    get(A, view, View),
+    get(View, mode, wait_user),
+    in_debug_thread(View, variable_value(Clause, Name, Value)).
+
+popup(_A, Popup:popup) :<-
+    "Actions on the value"::
+    Popup = @prolog_value_popup.
+
+help_message(A, What:{tag,summary}, Msg:graphical) :<-
+    "Show the value using several lines if needed"::
+    What == tag,
+    get(A, tooltip, Tip),
+    (   Tip == @nil
+    ->  get(A, name, Name),
+        get(A, clause, Clause),
+        get(A, view, View),
+        get(View, mode, wait_user),
+        in_debug_thread(View, variable_text(Clause, Name, Text)),
+        binding_markup(Name, Text, Markup),
+        value_tip(Markup, Msg),
+        send(A, slot, tooltip, Msg)
+    ;   Msg = Tip
     ).
 
-goal_description(B, Text:prolog) :<-
-    "Description for the title of a value"::
-    get(B?goal, value, Text).
+%   Tooltips are dark, also if the theme is light.  The syntax colours need the
+%   background of the editor.
 
-argument_value(B, I:int, Value:prolog) :<-
-    "Value of a displayed variable"::
-    in_debug_thread(B, argument_value(I, Value)).
+value_tip(Markup, Tip) :-
+    new(Tip, figure),
+    send(Tip, background, ui_window_background),
+    send(Tip, colour, ui_window_foreground),
+    send(Tip, border, 5),
+    send(Tip, display, markup_text(Markup, @nil, fixed)).
 
-:- pce_end_class(prolog_recording_bindings).
+view_value(A) :->
+    "Show the value in the term viewer"::
+    get(A, name, Name),
+    (   get(A, value, Value)
+    ->  format(string(Comment), 'Variable ~w', [Name]),
+        view_term(Value, [ label(Comment),
+                           comment(Comment),
+                           source_object(A),
+                           expose(true)
+                         ])
+    ;   send(A, busy)
+    ).
+
+copy_value(A) :->
+    "Copy the value to the clipboard"::
+    get(A, name, Name),
+    (   get(A, value, Value)
+    ->  \+ \+ ( numbervars(Value, 0, _, [attvar(skip)]),
+                format(string(Text), '~q', [Value]),
+                send(@display, copy, Text)
+              ),
+        get(A, view, View),
+        send(View, report, status, 'Copied value of %s', Name)
+    ;   send(A, busy)
+    ).
+
+busy(A) :->
+    "We can only ask for values if the thread waits for us"::
+    get(A, view, View),
+    send(View, report, warning, 'Busy').
+
+:- pce_end_class(prolog_value_annotation).
+
+:- pce_begin_class(prolog_recorded_goal, object,
+                   "Goal shown by the term viewer").
+
+variable(view, prolog_recording_view, get, "Window that shows the goal").
+variable(path, name,                  get, "Path of the goal").
+
+initialise(G, View:prolog_recording_view, Path:name) :->
+    send_super(G, initialise),
+    send(G, slot, view, View),
+    send(G, slot, path, Path).
+
+value(G, Goal:prolog) :<-
+    "Ask the debugged thread for the goal"::
+    get(G, view, View),
+    get(View, mode, wait_user),
+    get(G, path, Path),
+    in_debug_thread(View, goal_term(Path, Goal)).
+
+:- pce_end_class(prolog_recorded_goal).
+
+:- pce_begin_class(prolog_value_occurrence, fragment,
+                   "Another occurrence of a variable").
+
+variable(annotation, prolog_value_annotation, get, "Shows the value").
+
+initialise(F, TB:text_buffer, Start:int, Length:int,
+           Annotation:prolog_value_annotation) :->
+    send_super(F, initialise, TB, Start, Length),
+    send(F, slot, annotation, Annotation).
+
+popup(F, Popup:popup) :<-
+    "Actions on the value"::
+    get(F?annotation, popup, Popup).
+
+help_message(F, What:{tag,summary}, Msg:graphical) :<-
+    "Show the value"::
+    get(F?annotation, help_message, What, Msg).
+
+view_value(F) :->
+    "Show the value in the term viewer"::
+    send(F?annotation, view_value).
+
+copy_value(F) :->
+    "Copy the value to the clipboard"::
+    send(F?annotation, copy_value).
+
+:- pce_end_class(prolog_value_occurrence).
