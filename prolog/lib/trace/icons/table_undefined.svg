@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="18" height="18">
+  <!-- table: dark header with column separators; light edge for dark mode -->
+  <rect x="0.5" y="0.5" width="17" height="17" rx="2" fill="#f59e0b" stroke="#fcd34d" stroke-width="1"/>
+  <path d="M1 5 V2.2 Q1 1 2.2 1 H15.8 Q17 1 17 2.2 V5 Z" fill="#92400e"/>
+  <path d="M6.3 1.2 V5 M11.7 1.2 V5" stroke="#fcd34d" stroke-width="1"/>
+  <path d="M6.6 8.9 C6.6 6.5 11.4 6.5 11.4 8.9 C11.4 10.6 9 10.5 9 12 M9 14.8 V14.9" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

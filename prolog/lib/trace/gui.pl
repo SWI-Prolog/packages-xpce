@@ -44,6 +44,8 @@
             send_if_tracer/1,           % :Goal
             get_tracer/2,               % :Goal, -Result
             in_debug_thread/2,          % +ObjOrThread, :Goal
+            send_pce/1,                 % :Goal
+            send_pce_async/1,           % :Goal
             thread_debug_queue/2,       % +Thread, -Queue
             prolog_frame_attribute/4,   % +GUI, +Frame, +Attr, -Value
             prolog_choice_attribute/4,  % +GUI, +Choice, +Attr, -Value
@@ -473,6 +475,9 @@ the live tracer.  A subclass must define
   - ->quit, called if the user wants to close me while the thread is
     waiting.
   - ->refresh_bindings and ->copy_goal, used from the menu.
+
+and may define <-create_bindings.  If this fails there is no window for the
+bindings.
 */
 
 :- pce_begin_class(prolog_execution_view, tool_pane,
@@ -502,19 +507,27 @@ initialise(F, Name:name, Level:int, Thread:'int|name') :->
     %  in, so that they share a row and the source goes across the bottom
     %  rather than under the bindings alone.
 
-    new(V, prolog_bindings_view),
-    send(V, label, 'Bindings'),
-    send(V, name, bindings),
     get(F, create_navigator, S),
     send(S, name, stack),
-    send(S, right, V),
-    send(V, below, D),
-    send(new(Src, prolog_source_view), below, V),
+    (   get(F, create_bindings, V)
+    ->  send(V, label, 'Bindings'),
+        send(V, name, bindings),
+        send(S, right, V),
+        send(V, below, D),
+        Above = V
+    ;   send(S, below, D),
+        Above = S
+    ),
+    send(new(Src, prolog_source_view), below, Above),
     send(F, source, Src).
 
 unlink(F) :->
     clear_clause_info_cache,        % safety first
     send_super(F, unlink).
+
+create_bindings(_F, V:prolog_bindings_view) :<-
+    "Window for the variables of the selected goal"::
+    new(V, prolog_bindings_view).
 
                  /*******************************
                  *             PANE             *
@@ -674,8 +687,10 @@ clear(F, Content:[bool]) :->
     ignore(send(F, send_hyper, fragment, free)),
     get(F, member, stack, StackView),
     send(StackView, clear),
-    get(F, member, bindings, BindingView),
-    send(BindingView, clear, Content).
+    (   get(F, member, bindings, BindingView)
+    ->  send(BindingView, clear, Content)
+    ;   true
+    ).
 
 %       One popup of my own on the bar of the window I am in.  Its four
 %       menus were named tool, edit, view and compile, which are names an
@@ -1229,7 +1244,8 @@ pce_preferences:preferences(prolog_debugger,
                               ],
       prolog_bindings_view  - [ font, background_inactive ],
       prolog_source_view    - [ call_style, exit_style, redo_style,
-                                fail_style, exception_style, unify_style,
+                                fail_style, exception_style,
+                                undefined_style, unify_style,
                                 break_style, choice_style, frame_style
                               ]
     ]).
@@ -1250,7 +1266,9 @@ pce_preferences:edit_type(prolog_debug_settings, list_max_clauses, '2..100').
 %       button(Action, Keys, Image, Balloon)
 %
 %       If action is +Action, send message Action to the frame.  Otherwise
-%       return Action to the caller.
+%       return Action to the caller.  Keys is a string or a list of character
+%       codes and names of keys, e.g., cursor_up.  Image is the name of an SVG
+%       file or an image object.
 
 button(into,           "i",   'into.svg',            'Show unification').
 button(creep,          "\n ", 'creep.svg',           'Step').
@@ -1285,6 +1303,13 @@ tag_balloon(Balloon0, Keys, Balloon) :-
 
 key_name(10, return) :- !.
 key_name(32,  space) :- !.
+key_name(Key, Name) :-
+    atom(Key),
+    !,
+    (   atom_concat(cursor_, Name0, Key)
+    ->  Name = Name0
+    ;   Name = Key
+    ).
 key_name(C, A) :-
     char_code(A, C).
 
@@ -1303,15 +1328,18 @@ initialise(D) :->
                                         % fall back on
     get(D, button_specs, Specs),
     (   member(button(Action, KeyString, Image, Balloon0), Specs),
-        file_name_extension(Resource, _, Image),
-        string_codes(KeyString, Keys),
+        (   is_list(KeyString)
+        ->  Keys = KeyString
+        ;   string_codes(KeyString, Keys)
+        ),
         (   Action == gap
         ->  send(TB, append, gap)
         ;   tag_balloon(Balloon0, Keys, Balloon),
             make_message(Action, Name, D, Message),
+            button_image(Image, Label),
             send(TB, append,
                  new(B, tool_button(Message,
-                                    resource(Resource),
+                                    Label,
                                     Balloon,
                                     name := Name))),
             chain_list(KL, Keys),
@@ -1320,6 +1348,17 @@ initialise(D) :->
         fail
     ;   true
     ).
+
+%   button_image(+Image, -Label)
+%
+%   Image is the file of one of our resources.  As resources are resolved
+%   in the module that uses them, a subclass must provide the image object.
+
+button_image(Image, Label), atom(Image) =>
+    file_name_extension(Resource, _, Image),
+    Label = resource(Resource).
+button_image(Image, Label) =>
+    Label = Image.
 
 make_message(+Action, Action, D,
              message(?(D, container, prolog_execution_view), Action)) :- !.
@@ -1474,12 +1513,7 @@ scroll_to_end(B) :->
 
 details(B, Fragment:[prolog_frame_var_fragment], Action:[{view,copy}]) :->
     "View details of the binding"::
-    get(B, prolog_frame, Frame),
-    (   Frame \== @nil
-    ->  true
-    ;   send(B, report, warning, 'No current frame'),
-        fail
-    ),
+    send(B, check_goal),
     (   Fragment == @default
     ->  (   get(B, selected_fragment, Frag),
             Frag \== @nil
@@ -1491,17 +1525,15 @@ details(B, Fragment:[prolog_frame_var_fragment], Action:[{view,copy}]) :->
     ),
     (   get(Frag, var_name, VarName)
     ->  get(Frag, value, Value),
-        prolog_frame_attribute(B, Frame, level, Level),
-        prolog_frame_attribute(B, Frame, goal, Goal),
-        predicate_name(Goal, PredName),
+        get(B, goal_description, GoalText),
         (   send(Frag, instance_of, prolog_frame_constraint_fragment)
         ->  VarType = ''
         ;   integer(VarName)
         ->  VarType = 'Argument'
         ;   VarType = 'Variable'
         ),
-        format(string(Label), '~w ~w of frame at level ~d running ~w',
-               [ VarType, VarName, Level, PredName ]),
+        format(string(Label), '~w ~w of ~w',
+               [ VarType, VarName, GoalText ]),
         (   VarType == ''
         ->  format(string(TabLabel), '~w', [VarName])
         ;   format(string(TabLabel), '~w ~w', [VarType, VarName])
@@ -1523,6 +1555,38 @@ details(B, Fragment:[prolog_frame_var_fragment], Action:[{view,copy}]) :->
         )
     ;   send(B, report, warning, 'Not a variable value')
     ).
+
+post_event(B, Ev:event) :->
+    "Use the keys of the buttons, also if I have the focus"::
+    (   send(Ev, is_a, keyboard),
+        get(B, container, prolog_execution_view, View),
+        send(View, source_typed, Ev)
+    ->  true
+    ;   send_super(B, post_event, Ev)
+    ).
+
+check_goal(B) :->
+    "True if I show a goal whose values we can get"::
+    (   get(B, prolog_frame, Frame),
+        Frame \== @nil
+    ->  true
+    ;   send(B, report, warning, 'No current frame'),
+        fail
+    ).
+
+goal_description(B, Text:prolog) :<-
+    "Description of the goal for the title of a value"::
+    get(B, prolog_frame, Frame),
+    prolog_frame_attribute(B, Frame, level, Level),
+    prolog_frame_attribute(B, Frame, goal, Goal),
+    predicate_name(Goal, PredName),
+    format(string(Text), 'frame at level ~d running ~w',
+           [Level, PredName]).
+
+argument_value(B, ArgN:int, Value:prolog) :<-
+    "Value of a displayed variable"::
+    get(B, prolog_frame, Frame), Frame \== @nil,
+    prolog_frame_attribute(B, Frame, argument(ArgN), Value).
 
 on_click(B, Index:int) :->
     "Select fragment clicked"::
@@ -1676,9 +1740,8 @@ value(F, Value:prolog) :<-
     get(F, text_buffer, TB),
     get(TB?editors, head, Editor),
     get(Editor, window, View),
-    get(View, prolog_frame, Frame), Frame \== @nil,
     get(F, argn, ArgN),
-    prolog_frame_attribute(F, Frame, argument(ArgN), Value).
+    get(View, argument_value, ArgN, Value).
 
 :- pce_end_class(prolog_frame_var_fragment).
 

@@ -46,6 +46,7 @@
                    debug_port_redo      = yellow,
                    debug_port_fail      = '#ff8080',
                    debug_port_exception = magenta,
+                   debug_port_undefined = '#ffcc80',
                    debug_port_unify     = sky_blue,
                    debug_port_choice    = yellow,
                    debug_port_frame     = '#d6dc5e'
@@ -58,6 +59,8 @@
 :- use_module(library(pce_template)).
 :- use_module(emacs_debug_modes).
 :- use_module(library(apply)).
+:- autoload(library(lists), [member/2]).
+:- autoload(library(pce_util), [chain_list/2]).
 :- use_module(library(broadcast)).
 :- use_module(library(listing)).
 :- use_module(library(option)).
@@ -75,6 +78,7 @@ resource(port_exit,   image, image('port_exit.svg')).
 resource(port_redo,   image, image('port_redo.svg')).
 resource(port_fail,   image, image('port_fail.svg')).
 resource(port_except, image, image('port_except.svg')).
+resource(port_undefined, image, image('port_undefined.svg')).
 resource(port_ndet,   image, image('ndet.svg')).
 resource(port_stack,  image, image('stack.svg')).
 resource(port_stop,   image, image('stop.svg')).
@@ -122,10 +126,12 @@ port(exit,       port_exit).
 port(redo,       port_redo).
 port(fail,       port_fail).
 port(exception,  port_except).
+port(undefined,  port_undefined).
 port(unify,      -).
 port(choice,     port_ndet).
 port(frame,      port_stack).
 port(breakpoint, port_stop).
+port(no_match,   -).
 
 style_class_variable(Port, CVName) :-
     Port \== breakpoint,
@@ -205,6 +211,11 @@ class_variable(fail_style,      style*, style(background := debug_port_fail),
 class_variable(exception_style, style*,
                style(background := debug_port_exception),
                "Style for the exception port").
+class_variable(undefined_style, style*,
+               style(background := debug_port_undefined),
+               "Style for a goal that is undefined (WFS)").
+class_variable(no_match_style,  style*, style(colour := ui_inactive),
+               "Style for clauses that do not match the goal").
 class_variable(unify_style,     style*, style(background := debug_port_unify),
                "Style for the unify port").
 class_variable(choice_style,    style*,
@@ -386,11 +397,44 @@ show_range(V, File:'name|emacs_buffer', From:int, To:int, Style:name) :->
     quietly(V, send(V, source, File)),
     quietly(V, send(V, caret, To)),
     send(V, selection, To, To, inactive), % may be where the user clicked
-    new(F, fragment(V, From, To-From, Style)),
     get(V, container, prolog_execution_view, Tracer),
     ignore(send(Tracer, send_hyper, fragment, free)),
-    new(_, trace_hyper(Tracer, F, fragment, tracer)),
+    send(V, mark_range, From, To, Style),
     send(V, normalise, From, To).
+
+mark_range(V, From:int, To:int, Style:name) :->
+    "Mark another region of the current source using Style"::
+    new(F, fragment(V, From, To-From, Style)),
+    get(V, container, prolog_execution_view, Tracer),
+    new(_, trace_hyper(Tracer, F, fragment, tracer)).
+
+note(V, Note:fragment) :->
+    "Show Note, a fragment, until we show something else"::
+    get(V, container, prolog_execution_view, Tracer),
+    new(_, trace_hyper(Tracer, Note, fragment, tracer)).
+
+%   The fragment is not a visual.  It may use the pointer to show details in a
+%   tooltip by defining <-help_message.  The colour fragments do not have this.
+
+help_message(V, What:{tag,summary}, Ev:[event],
+             Msg:'string|graphical') :<-
+    "Tooltip for the annotation or the text below the pointer"::
+    (   Ev \== @default,
+        fragment_at(V, Ev, F),
+        send(F, has_get_method, help_message),
+        get(F, help_message, What, Msg0)
+    ->  Msg = Msg0
+    ;   get_super(V, help_message, What, Ev, Msg)
+    ).
+
+fragment_at(V, Ev, F) :-
+    get(V?text_image, annotation, Ev, F).
+fragment_at(V, Ev, F) :-
+    get(V?text_image, index, Ev, Index),
+    get(V?text_buffer, find_all_fragments,
+        message(@arg1, overlap, Index), Chain),
+    chain_list(Chain, List),
+    member(F, List).
 
 show_line(V, File:'name|emacs_buffer', Line:int, Style:name) :->
     "Show numbered line"::

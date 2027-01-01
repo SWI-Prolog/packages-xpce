@@ -153,6 +153,7 @@ port_colour(exit,      debug_port_exit).
 port_colour(redo,      debug_port_redo).
 port_colour(fail,      debug_port_fail).
 port_colour(exception, debug_port_exception).
+port_colour(undefined, debug_port_undefined).
 port_colour(unify,     debug_port_unify).
 port_colour(choice,    debug_port_choice).
 port_colour(frame,     debug_port_frame).

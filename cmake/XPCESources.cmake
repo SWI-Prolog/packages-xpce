@@ -255,8 +255,10 @@ list(APPEND XPCE_DATA_prolog_lib_swi thread_monitor.pl pce_profile.pl
 endif()
 
 set(XPCE_DATA_prolog_lib_trace browse.pl browse_xref.pl clause.pl
-    emacs_debug_modes.pl exceptions.pl gui.pl pltracer.hlp pprint.pl
-    query.pl README settings.pl source.pl stack.pl status.pl test.pl
+    emacs_debug_modes.pl exceptions.pl goal_text.pl gui.pl pltracer.hlp pprint.pl
+    query.pl README recording.pl settings.pl source.pl source_notes.pl stack.pl status.pl
+    term_markup.pl
+    test.pl
     trace.pl util.pl viewterm.pl)
 
 set(XPCE_DATA_prolog_lib_trace_icons break.png breakpoint.png bug.png
@@ -268,6 +270,8 @@ list(APPEND XPCE_DATA_prolog_lib_trace_icons
      interrupt.svg port_call.svg port_redo.svg fail.svg into.svg
      port_except.svg retry.svg finish.svg leap.svg port_exit.svg
      skip.svg trace.svg
+     table_exit.svg table_fail.svg table_except.svg table_undefined.svg
+     port_undefined.svg residual.svg all_calls.svg key_goals.svg
 
      butterfly.svg stack_down.svg list.svg nostopspy.svg stack.svg details.svg
      nospy.svg spy.svg stack_up.svg
