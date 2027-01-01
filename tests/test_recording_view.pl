@@ -525,6 +525,20 @@ goal_term(Goal, View) :-                % need not be the current goal
     get(Viewer, term, Goal),
     send(Viewer, destroy).
 
+%   Goals that have no children do not have a [+].
+
+test(leafs, [ C1-C2 == [@nil,@nil]-[@on,@on] ]) :-
+    browse(isort([1], _), collapsed(C1), _),
+    browse(isort([4,1], _), collapsed(C2), _).
+
+collapsed(Collapsed, View) :-
+    get(View, member, stack, Tree),
+    findall(Value,
+            ( member(Path, ['1','2']),
+              get(Tree, node, Path, Node),
+              get(Node, collapsed, Value)
+            ), Collapsed).
+
 test(no_goal, [ Path-Goals == top-[] ]) :-
     browse(num(1), no_goal(Path, Goals), _).
 

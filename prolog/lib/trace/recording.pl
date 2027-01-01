@@ -2020,7 +2020,7 @@ new_node(Path, Description, Node, T) :-
     Label = goal_text(Description.goal, Prefix, Remark, Warning),
     goal_image(Description, ImageName),
     pce_image(ImageName, Image),
-    (   get_dict(trusted, Description, true)
+    (   get_dict(leaf, Description, true)
     ->  CanExpand = @off
     ;   complete(T, Path, _),
         \+ seen_goal(T, Path, _, _, _)
