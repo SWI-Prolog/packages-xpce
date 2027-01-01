@@ -281,7 +281,7 @@ find_help_message(Gr, What, Ev, Owner, Msg) :-
 
 help_message(Gr, What:{tag,summary}, Ev:[event], Msg:string) :<-
     "Fetch associated help message"::
-    (   get(Gr, item_from_event, Ev, Item),
+    (   help_item(Gr, Ev, Item),
         get(Item, help_message, What, Msg)
     ->  true
     ;   get(Gr, get_super, help_message, What, Ev, Msg)
@@ -292,6 +292,16 @@ help_message(Gr, What:{tag,summary}, Ev:[event], Msg:string) :<-
     ).
 
 :- pce_end_class.
+
+%   A cycle menu only shows the selected item
+
+help_item(Menu, _, Item) :-
+    get(Menu, kind, cycle),
+    !,
+    get(Menu, selection, Value),
+    get(Menu, member, Value, Item).
+help_item(Menu, Ev, Item) :-
+    get(Menu, item_from_event, Ev, Item).
 
 
 :- pce_extend_class(tab_stack).
