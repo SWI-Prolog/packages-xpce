@@ -396,6 +396,7 @@ show_range(V, File:'name|emacs_buffer', From:int, To:int, Style:name) :->
     "Show indicated region using Style"::
     quietly(V, send(V, source, File)),
     quietly(V, send(V, caret, To)),
+    send(V, selection, To, To, inactive), % may be where the user clicked
     get(V, container, prolog_execution_view, Tracer),
     ignore(send(Tracer, send_hyper, fragment, free)),
     send(V, mark_range, From, To, Style),

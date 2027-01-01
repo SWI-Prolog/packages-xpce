@@ -254,6 +254,25 @@ caret_status(Shown, Clicked, View) :-
     send(V?editor, caret, Caret),
     status(View, Clicked).
 
+%   Clicking sets the mark.  This must not select the text up to the goal we
+%   move to.
+
+test(no_selection, [ Before-After == [3,10]-[] ]) :-
+    browse(isort([2,1], _), no_selection(Before, After), _).
+
+no_selection(Before, After, View) :-
+    get(View?source, editor, E),
+    send(E, selection, 3, 10, active),
+    selection(E, Before),
+    ask(View, down),
+    selection(E, After).
+
+selection(E, Selection) :-
+    (   get(E, selection, point(Start, End))
+    ->  Selection = [Start,End]
+    ;   Selection = []
+    ).
+
 status(View, Text) :-
     get(View?frame?status_dialog, member, reporter, Label),
     get(Label?selection, value, Text).
