@@ -42,25 +42,25 @@
 :- use_module(library(help_message)).
 :- use_module(library(pane_frame)).
 :- use_module(library(pce_pin_button), []).
-:- require([ is_stream/1,
-	     current_blob/2,
-	     member/2,
-	     option/2,
-	     portray_clause/2,
-	     print_term/2,
-	     stream_property/2,
-	     merge_options/3,
-	     option/3,
-	     portray_clause/3,
-	     send_list/3,
-	     setup_call_cleanup/3
-	   ]).
+:- autoload(library(apply), [maplist/3, foldl/4]).
+:- autoload(library(listing), [portray_clause/1, portray_clause/3]).
+:- autoload(library(lists), [member/2, append/3]).
+:- autoload(library(option), [option/2, option/3, merge_options/3]).
+:- autoload(library(pairs), [pairs_values/2]).
+:- autoload(library(pce_util), [send_list/3]).
+:- autoload(library(pprint), [print_term/2]).
+:- autoload(soft_ellipsis, [soft_ellipsis_text/5]).
+:- autoload(term_markup, [data_ranges/2]).
 
 /** <module> Graphical viewer for Prolog terms
 
 This module implements an XPCE  widget   that  exploits  print_term/2 to
 display a Prolog term. The widget provides   buttons to control the most
 important options to control the output.
+
+Large terms are abbreviated using ellipses.  Clicking an ellipsis shows what
+it hides.  This prints the term again as it changes the layout, see
+soft_ellipsis_text/5.  The layout also follows the width of the window.
 */
 
 
@@ -72,8 +72,6 @@ important options to control the output.
 %
 %       * view(?Object)
 %       XPCE object reference to create or re-use.
-%       * clear(+Boolean)
-%       Clear view before showing term (default: =true=)
 %       * open(+Boolean)
 %       Send an ->open message to the XPCE object (default: =true=)
 %       * expose(+Boolean)
@@ -82,13 +80,17 @@ important options to control the output.
 %       Name the tab the viewer sits in (default: =Term=)
 %       * comment(+Text)
 %       Say what is being shown on the status bar of the window
-%       * write_option(+Options)
-%       Options to pass to write_term/3.  Current defaults are:
-%           - quoted(true)
-%           - portray(true)
-%           - numbervars(true)
-%           - attributes(portray)
-%           - max_depth(100)
+%       * write_options(+Options)
+%       Initial values for the controls of the viewer.  Processed options are
+%           - quoted(Bool)
+%           - portray(Bool)
+%             Both are `true` by default.
+%           - max_depth(Count)
+%           - max_length(Count)
+%             Terms that are nested deeper and the elements of longer lists
+%             are hidden by an ellipsis.  A max_depth of 0 (zero) shows the
+%             entire term.  The defaults are the class variables `max_depth`
+%             and `max_length` of class `term_viewer`.
 
 view_term(Term) :-
     view_term(Term, []).
@@ -103,35 +105,21 @@ view_term(Term, Attributes0) :-
     merge_options(Attributes0, Defs, Attributes),
     tv(Term, Attributes).
 
-defaults([ clear(true),
-           open(true),
+defaults([ open(true),
            expose(false),
-           write_options([ quoted(true),
-                           portray(true),
-                           numbervars(true),
-                           attributes(portray),
-                           max_depth(100)
-                         ])
+           write_options([])
          ]).
 
-tv(Term,Opts) :-
+%   Open the window first as the layout depends on its width.
+
+tv(Term, Opts) :-
     find_term_viewer(V, Opts),
-    (option(clear(true),Opts)         -> send(V, clear)               ; true),
     (option(open(true),Opts)          -> send(V, open)                ; true),
     (option(expose(true),Opts)        -> send(V, expose)              ; true),
     (option(label(Label),Opts)        -> send(V, label, Label)        ; true),
-    (option(comment(Comment),Opts)    -> send(V, comment, Comment)    ; true),
-    (option(source_object(Frag),Opts) -> send(V, source_object, Frag) ; true),
-    get(V, text_buffer, TB),
-    setup_call_cleanup(pce_open(TB, write, Fd),
-                       emit_term(Term, [output(Fd)|Opts]),
-                       close(Fd)),
-    send(V, caret, 0),
-    send(V, editable, @off),
-    (   option(write_options(WrtOpts),Opts)
-    ->  send(V, show_options, WrtOpts)
-    ;   true
-    ).
+    option(write_options(WrtOpts), Opts),
+    send(V, show_term, Term, WrtOpts),
+    (option(comment(Comment),Opts)    -> send(V, comment, Comment)    ; true).
 
 :- dynamic term_viewer/1 as volatile.
 
@@ -149,34 +137,79 @@ find_term_viewer(V, _Opts) :-
 find_term_viewer(V, _Opts) :-
     new(V, term_viewer).
 
-%!  emit_term(+Term, +Options) is det.
+%!  term_text(+Term, +Margin, +Expanded, -Text, -Ellipses, +Options) is det.
 %
-%   Actually emit the term into @view_term.   One  of the Options is
-%   output(+Stream).
+%   Text is the text to show for Term.  See soft_ellipsis_text/5 for Ellipses
+%   and Expanded.  If Options has no max_depth(Depth), show the entire term.
 
-emit_term(Term, Options) :-
+term_text(Term, _Margin, _Expanded, Text, Ellipses, _Options) :-
+    special_term(Term),
+    !,
+    Ellipses = [],
+    with_output_to(string(Text), print_special(Term)).
+term_text(Term, Margin, Expanded, Text, Ellipses, Options) :-
+    (   option(max_depth(_), Options)
+    ->  Abbreviate = true
+    ;   Abbreviate = false
+    ),
+    soft_ellipsis_text(print_text(Abbreviate, Term, Margin), Expanded,
+                       Text, Ellipses, Options).
+
+print_text(Abbreviate, Term, Margin, Goal, WriteOptions0) :-
+    WriteOptions = [ numbervars(true), attributes(portray),
+                     spacing(next_argument)
+                   | WriteOptions0
+                   ],
+    (   Abbreviate == true
+    ->  AbbreviateOptions = [abbreviate(Goal)]
+    ;   AbbreviateOptions = []
+    ),
+    (   clause_term(Term),
+        acyclic_term(Term)
+    ->  \+ \+ ( abbreviate_clause(Abbreviate, Goal, Term, Clause),
+                portray_clause(current_output, Clause, WriteOptions)
+              )
+    ;   print_term(Term,
+                   [ output(current_output),
+                     right_margin(Margin),
+                     tab_width(0),
+                     write_options(WriteOptions)
+                   | AbbreviateOptions
+                   ])
+    ).
+
+%   Name the variables before hiding terms.  Otherwise names change if the
+%   user expands an ellipsis.
+
+abbreviate_clause(false, _, Term, Clause) :-
+    !,
+    Clause = Term.
+abbreviate_clause(_, Goal, Term, Clause) :-
+    (   term_attvars(Term, [])
+    ->  numbervars(Term, 0, _, [singletons(true)])
+    ;   true
+    ),
+    call(Goal, 0, Term, Clause).
+
+special_term(Term) :-
+    is_stream(Term),
+    !.
+special_term(Term) :-
+    current_blob(Term, record),
+    !.
+special_term(Term) :-
+    current_blob(Term, clause).
+
+print_special(Term) :-
     is_stream(Term),
     !,
-    option(output(Out), Options, current_output),
-    print_stream_properties(Term, Out).
-emit_term(Term, Options) :-
+    print_stream_properties(Term).
+print_special(Term) :-
     current_blob(Term, record),
     !,
-    option(output(Out), Options, current_output),
-    print_record_properties(Term, Out).
-emit_term(Term, Options) :-
-    current_blob(Term, clause),
-    !,
-    option(output(Out), Options, current_output),
-    print_clause_properties(Term, Out).
-emit_term(Term, Options) :-
-    clause_term(Term),
-    !,
-    option(output(Out), Options, current_output),
-    portray_clause(Out, Term, Options).
-emit_term(Term, Options) :-
-    print_term(Term, Options).
-
+    print_record_properties(Term).
+print_special(Term) :-
+    print_clause_properties(Term).
 
 clause_term(Var) :-
     var(Var), !, fail.
@@ -188,34 +221,87 @@ clause_term(_->_).
 clause_term(_*->_).
 
 
-print_stream_properties(Stream, Out) :-
-    format(Out, 'Stream ~w~n', [Stream]),
+print_stream_properties(Stream) :-
+    format('Stream ~w~n', [Stream]),
     (   stream_property(Stream, P),
         (   atom(P)
-        ->  format(Out, '\t~q~n', [P])
+        ->  format('\t~q~n', [P])
         ;   P =.. [Name,Value],
-            format(Out, '\t~w = ~p~n', [Name, Value])
+            format('\t~w = ~p~n', [Name, Value])
         ),
         fail
     ;   true
     ).
 
-print_record_properties(Record, Out) :-
-    format(Out, 'Record reference ~w~n', [Record]),
+print_record_properties(Record) :-
+    format('Record reference ~w~n', [Record]),
     (   recorded(Key, Value, Record)
-    ->  format(Out, '\tKey:   ~p~n', [Key]),
-        format(Out, '\tValue: ~p~n', [Value])
-    ;   format(Out, '\t<erased>~n', [])
+    ->  format('\tKey:   ~p~n', [Key]),
+        format('\tValue: ~p~n', [Value])
+    ;   format('\t<erased>~n', [])
     ).
 
-print_clause_properties(Ref, Out) :-
-    format(Out, 'Clause reference ~w~n', [Ref]),
+print_clause_properties(Ref) :-
+    format('Clause reference ~w~n', [Ref]),
     (   clause(Head, Body, Ref)
-    ->  nl(Out),
-        portray_clause(Out, (Head:-Body))
-    ;   format(Out, '\t<erased>~n', [])
+    ->  nl,
+        portray_clause((Head:-Body))
+    ;   format('\t<erased>~n', [])
     ).
 
+%!  readable_text(+Text0, +Ellipses, -Text) is det.
+%
+%   Text has the same length as Text0 and can be read as a term, such that we
+%   can find the colours.  This replaces the ellipses by a variable and the
+%   full stop of a clause by white space.
+
+readable_text(Text0, Ellipses, Text) :-
+    string_codes(Text0, Codes0),
+    hide_offsets(Codes0, 0, Ellipses, Codes1),
+    (   append(Codes2, `.\n`, Codes1)
+    ->  append(Codes2, `  `, Codes)
+    ;   Codes = Codes1
+    ),
+    string_codes(Text, Codes).
+
+hide_offsets(Codes, _, [], Codes) :-
+    !.
+hide_offsets([_|T0], Offset, [Offset-_|Ellipses], [0'_|T]) :-
+    !,
+    Offset1 is Offset+1,
+    hide_offsets(T0, Offset1, Ellipses, T).
+hide_offsets([H|T0], Offset, Ellipses, [H|T]) :-
+    Offset1 is Offset+1,
+    hide_offsets(T0, Offset1, Ellipses, T).
+
+%!  moved_offset(+Text0, +Offset0, +Text, -Offset) is det.
+%
+%   Offset is the place in Text that is Offset0 in Text0.  Expanding something
+%   after Offset0 or changing the width only changes the white space before it.
+
+moved_offset(Text0, Offset0, Text, Offset) :-
+    sub_string(Text0, 0, Offset0, _, Before),
+    string_codes(Before, BeforeCodes),
+    foldl(count_black, BeforeCodes, 0, Count),
+    string_codes(Text, Codes),
+    skip_black(Codes, Count, 0, Offset).
+
+count_black(Code, Count0, Count) :-
+    (   code_type(Code, space)
+    ->  Count = Count0
+    ;   Count is Count0+1
+    ).
+
+skip_black([H|T], Count, Offset0, Offset) :-
+    (   code_type(H, space)
+    ->  Count1 = Count
+    ;   Count > 0
+    ->  Count1 is Count-1
+    ),
+    !,
+    Offset1 is Offset0+1,
+    skip_black(T, Count1, Offset1, Offset).
+skip_black(_, _, Offset, Offset).
 
 
                  /*******************************
@@ -238,12 +324,21 @@ own.
 class_variable(pane_icon, name*, 'ide/tools/term_viewer.svg',
                "Image shown on my tab").
 
-variable(tool_label, name*, get, "What my tab is called").
+class_variable(max_depth,  int, 10, "Hide terms that are nested deeper").
+class_variable(max_length, int, 50, "Hide elements of longer lists").
+
+variable(tool_label, name*,  get, "What my tab is called").
+variable(term,       prolog, get, "The term I show").
+variable(expanded,   prolog, get, "Ellipses that are expanded").
+variable(ellipses,   prolog, get, "Ellipses I show").
+variable(margin,     int*,   get, "Width for which I made the layout").
 
 initialise(TV) :->
     send_super(TV, initialise, term),
+    send(TV, slot, expanded, []),
+    send(TV, slot, ellipses, []),
     send(TV, append_window, new(TD, dialog)),
-    send(TV, append_window, new(V, view), TD, below),
+    send(TV, append_window, new(V, term_view), TD, below),
     send(V, name, view),
     send(TD, border, size(5,2)),
     send(TD, append,
@@ -257,11 +352,18 @@ initialise(TV) :->
     send_list(M, append,
               [ portray,
                 quoted,
-                max_depth
+                abbreviate
               ]),
-    send(TD, append, int_item(max_depth, 100,
-                              message(TV, update), 1),
+    get(TV, class_variable_value, max_depth, MaxDepth),
+    get(TV, class_variable_value, max_length, MaxLength),
+    send(TD, append, new(DepthItem, int_item(max_depth, MaxDepth,
+                                          message(TV, update), 1)),
          right),
+    send(DepthItem, length, 6),
+    send(TD, append, new(LengthItem, int_item(max_length, MaxLength,
+                                          message(TV, update), 1)),
+         right),
+    send(LengthItem, length, 6),
     assert(term_viewer(TV)).
 
 unlink(TV) :->
@@ -286,14 +388,6 @@ clear(TV) :->
 text_buffer(TV, TB:text_buffer) :<-
     get(TV, view, View),
     get(View, text_buffer, TB).
-
-caret(TV, Caret:int) :->
-    get(TV, view, View),
-    send(View, caret, Caret).
-
-editable(TV, E:bool) :->
-    get(TV, view, View),
-    send(View, editable, E).
 
 pinned(TV, Pinned:bool) :->
     "Pin or unpin me"::
@@ -337,61 +431,311 @@ comment(TV, Comment:char_array) :->
     "Say what I am showing on the bar of the window I am in"::
     send(TV, report, status, Comment).
 
-source_object(TV, Obj:object) :->
-    send(TV, delete_hypers, source),
-    new(_, hyper(TV, Obj, source, view)).
+%       The controls.
 
 update(TV) :->
+    "The user changed the options"::
+    send(TV, update_controls),
+    send(TV, slot, expanded, []),
+    send(TV, render).
+
+update_controls(TV) :->
+    "The limits are only used if the option abbreviate is selected"::
     get(TV, dialog, D),
     get(D, member, options, Menu),
-    get(Menu, selection, Options),
-    make_options([ portray,
-                   quoted
-                 ], Options, OptionList0),
-    get(D, member, max_depth, DepthItem),
-    (   send(Options, member, max_depth),
-        send(DepthItem, active, @on),
-        get(DepthItem, selection, MaxDepth)
-    ->  OptionList = [max_depth(MaxDepth)|OptionList0]
-    ;   send(DepthItem, active, @off),
-        OptionList = OptionList0
+    (   get(Menu, selected, abbreviate, @on)
+    ->  Active = @on
+    ;   Active = @off
     ),
-    get(TV, hypered, source, Source),
-    get(Source, value, Term),
-    tv(Term,
-       [ view(TV),
-         clear(true),
-         write_options(OptionList)
-       ]).
+    forall(member(Name, [max_depth, max_length]),
+           ( get(D, member, Name, Item),
+             send(Item, active, Active)
+           )).
 
-make_options([], _, [ numbervars(true), attributes(portray) ]).
-make_options([H0|T0], Selection, [H|T]) :-
-    (   send(Selection, member, H0)
-    ->  V = true
-    ;   V = false
-    ),
-    H =.. [H0,V],
-    make_options(T0, Selection, T).
-
-show_options(V, Options:prolog) :->
-    "Show current option values"::
-    get(V, dialog, D),
+options(TV, Options:prolog) :<-
+    "Options for soft_ellipsis_text/5"::
+    get(TV, dialog, D),
     get(D, member, options, Menu),
-    send(Menu, selected, max_depth, @off),
-    get(D, member, max_depth, DepthItem),
-    send(DepthItem, active, @off),
-    (   member(Option, Options),
-        functor(Option, Name, 1),
-        get(Menu, member, Name, Item),
-        arg(1, Option, Value),
-        (   Name == max_depth
-        ->  send(Item, selected, @on),
-            send(DepthItem, active, @on),
-            send(DepthItem, selection, Value)
-        ;   send(Item, selected, Value)
-        ),
-        fail
+    get(Menu, selection, Selected),
+    maplist(bool_option(Selected), [portray, quoted], Options0),
+    (   send(Selected, member, abbreviate)
+    ->  get(D, member, max_depth, DepthItem),
+        get(D, member, max_length, LengthItem),
+        get(DepthItem, selection, MaxDepth),
+        get(LengthItem, selection, MaxLength),
+        Options = [max_depth(MaxDepth),max_length(MaxLength)|Options0]
+    ;   Options = Options0
+    ).
+
+options(TV, Options:prolog) :->
+    "Set the controls"::
+    get(TV, dialog, D),
+    get(D, member, options, Menu),
+    forall(member(Name, [portray, quoted]),
+           ( Option =.. [Name,Bool],
+             option(Option, Options, true),
+             send(Menu, selected, Name, Bool)
+           )),
+    get(TV, class_variable_value, max_depth, DefDepth),
+    get(TV, class_variable_value, max_length, DefLength),
+    option(max_depth(Depth), Options, DefDepth),
+    option(max_length(Length), Options, DefLength),
+    (   Depth == 0
+    ->  send(Menu, selected, abbreviate, @off)
+    ;   send(Menu, selected, abbreviate, @on),
+        get(D, member, max_depth, DepthItem),
+        send(DepthItem, selection, Depth)
+    ),
+    get(D, member, max_length, LengthItem),
+    send(LengthItem, selection, Length).
+
+                 /*******************************
+                 *          SHOW TERM           *
+                 *******************************/
+
+show_term(TV, Term:prolog, Options:prolog) :->
+    "Show a new term"::
+    send(TV, slot, term, Term),
+    send(TV, slot, expanded, []),
+    send(TV, options, Options),
+    send(TV, update_controls),
+    send(TV, render),
+    get(TV, view, View),
+    send(View, caret, 0),
+    send(View, scroll_to, 0, 1).
+
+%       Showing something else than the start keeps its line at the same
+%       place of the window.
+
+render(TV, Anchor:[int]) :->
+    "Show the term, keeping the text at Anchor in place"::
+    get(TV, view, View),
+    get(TV, term, Term),
+    get(TV, expanded, Expanded),
+    get(TV, options, Options),
+    get(View, columns, Margin),
+    send(TV, slot, margin, Margin),
+    get(View?contents, value, Text0),
+    term_text(Term, Margin, Expanded, Text, Ellipses, Options),
+    send(TV, slot, ellipses, Ellipses),
+    get(View, caret, Caret0),
+    get(View?editor, lines_visible, point(First, _)),
+    get(View?text_buffer, scan, 0, line, First-1, start, Top),
+    (   Anchor == @default
+    ->  Keep0 = Top,
+        Point0 = Caret0,
+        ScreenLine = 1
+    ;   Keep0 = Anchor,
+        Point0 = Anchor,
+        get(View?editor, line_number, Keep0, Line),
+        ScreenLine is max(1, Line-First+1)
+    ),
+    send(View, show_text, Text, Ellipses),
+    moved_offset(Text0, Point0, Text, Caret),
+    moved_offset(Text0, Keep0, Text, Keep),
+    send(View, caret, Caret),
+    send(View?editor, compute),
+    send(View, scroll_to, Keep, ScreenLine).
+
+width_changed(TV) :->
+    "Adjust the layout if the number of columns changed"::
+    (   get(TV, margin, Margin),
+        Margin \== @nil,
+        \+ get(TV?view, columns, Margin)
+    ->  send(TV, render)
     ;   true
     ).
 
-:- pce_end_class.
+expand(TV, Ellipsis:term_ellipsis) :->
+    "Show what is hidden by Ellipsis"::
+    get(Ellipsis, start, Start),
+    get(TV, ellipses, Ellipses),
+    memberchk(Start-Path, Ellipses),
+    get(TV, expanded, Expanded),
+    send(TV, slot, expanded, [Path|Expanded]),
+    send(TV, render, Start).
+
+expand_all(TV) :->
+    "Expand all ellipses that are in the text"::
+    get(TV, ellipses, Ellipses),
+    pairs_values(Ellipses, Paths),
+    get(TV, expanded, Expanded0),
+    append(Paths, Expanded0, Expanded),
+    send(TV, slot, expanded, Expanded),
+    send(TV, render).
+
+collapse(TV) :->
+    "Undo all ->expand"::
+    send(TV, slot, expanded, []),
+    send(TV, render).
+
+:- pce_end_class(term_viewer).
+
+bool_option(Selected, Name, Option) :-
+    (   send(Selected, member, Name)
+    ->  Bool = true
+    ;   Bool = false
+    ),
+    Option =.. [Name,Bool].
+
+
+                 /*******************************
+                 *           THE TEXT           *
+                 *******************************/
+
+:- pce_begin_class(term_view, view,
+                   "Text of a term").
+
+:- pce_global(@term_view_recogniser, make_term_view_recogniser).
+:- pce_global(@term_view_popup, make_term_view_popup).
+
+make_term_view_recogniser(G) :-
+    new(G, click_gesture(left, '', @default,
+                         if(@event?multiclick == single,
+                            message(@event?window, expand, @event)))).
+
+make_term_view_popup(P) :-
+    new(P, popup),
+    View = @arg1,
+    Viewer = ?(View, container, term_viewer),
+    send_list(P, append,
+              [ menu_item(expand_all, message(Viewer, expand_all),
+                          condition :=
+                              message(View, has_ellipses)),
+                menu_item(collapse, message(Viewer, collapse),
+                          condition :=
+                              message(View, is_expanded))
+              ]).
+
+variable(on_ellipsis, bool := @off, get, "Last click was on an ellipsis").
+
+initialise(V) :->
+    send_super(V, initialise),
+    send(V, style, ellipsis, style(colour := ui_link, bold := @on)),
+    send(V, editable, @off),
+    send(V, popup, @term_view_popup).
+
+resize(V) :->
+    "Adjust the layout to the width"::
+    send_super(V, resize),
+    (   get(V, container, term_viewer, Viewer)
+    ->  send(Viewer, width_changed)
+    ;   true
+    ).
+
+%       If we fail on the event for a popup, the window shows its <-popup.
+%       The editor would use it for the selection.
+
+event(V, Ev:event) :->
+    "Click an ellipsis to expand it"::
+    (   send(Ev, is_popup)
+    ->  fail
+    ;   send(Ev, is_a, ms_left_down),
+        send(V, click_ellipsis, Ev),
+        send(@term_view_recogniser, event, Ev)
+    ->  true
+    ;   send_super(V, event, Ev)
+    ).
+
+%       Expanding changes the text.  The second click of a double click must
+%       not select what happens to be there.
+
+click_ellipsis(V, Ev:event) :->
+    "True if this clicks an ellipsis"::
+    (   get(Ev, multiclick, single)
+    ->  (   get(V, ellipsis, Ev, _)
+        ->  send(V, slot, on_ellipsis, @on)
+        ;   send(V, slot, on_ellipsis, @off)
+        )
+    ;   true
+    ),
+    get(V, on_ellipsis, @on).
+
+ellipsis(V, At:'event|int', Ellipsis:term_ellipsis) :<-
+    "Ellipsis at an event or index"::
+    (   send(At, instance_of, event)
+    ->  get(V?text_image, index, At, Index)
+    ;   Index = At
+    ),
+    get(V?text_buffer, find_fragment,
+        and(message(@arg1, instance_of, term_ellipsis),
+            message(@arg1, overlap, Index)),
+        Ellipsis).
+
+expand(V, At:'event|int') :->
+    "Expand the ellipsis at an event or index"::
+    get(V, ellipsis, At, Ellipsis),
+    get(V, container, term_viewer, Viewer),
+    send(Viewer, expand, Ellipsis).
+
+has_ellipses(V) :->
+    "True if something is hidden"::
+    get(V, container, term_viewer, Viewer),
+    \+ get(Viewer, ellipses, []).
+
+is_expanded(V) :->
+    "True if the user expanded something"::
+    get(V, container, term_viewer, Viewer),
+    \+ get(Viewer, expanded, []).
+
+help_message(V, What:{tag,summary}, Ev:[event],
+             Msg:'string|graphical') :<-
+    "Tell one can click the ellipsis"::
+    (   Ev \== @default,
+        get(V, ellipsis, Ev, _)
+    ->  new(Msg, string('Click to show more'))
+    ;   get_super(V, help_message, What, Ev, Msg)
+    ).
+
+columns(V, Columns:int) :<-
+    "Number of characters that fit on a line"::
+    get(V?text_image, width, Width),
+    get(V?font, ex, Ex),
+    Columns is max(20, Width//Ex-2).
+
+show_text(V, Text:prolog, Ellipses:prolog) :->
+    "Show Text, adding colours"::
+    get(V, text_buffer, TB),
+    send(TB, contents, Text),
+    forall(member(Offset-_, Ellipses),
+           new(_, term_ellipsis(TB, Offset))),
+    readable_text(Text, Ellipses, Readable),
+    data_ranges(Readable, Ranges),
+    forall(( member(range(Start,End,Attributes), Ranges),
+             \+ memberchk(Start-_, Ellipses)
+           ),
+           ( attributes_style(Attributes, V, Style),
+             Length is End-Start,
+             new(_, fragment(TB, Start, Length, Style))
+           )).
+
+:- pce_end_class(term_view).
+
+%   attributes_style(+Attributes, +View, -StyleName)
+%
+%   Attributes is a list as used for markup, see goal_ranges/3.
+
+attributes_style(Attributes, View, Name) :-
+    term_to_atom(Attributes, Name),
+    (   get(View?styles, value, Name, _)
+    ->  true
+    ;   new(Style, style),
+        forall(member(Attribute, Attributes),
+               style_attribute(Attribute, Style)),
+        send(View, style, Name, Style)
+    ).
+
+style_attribute(bold, Style) =>
+    send(Style, bold, @on).
+style_attribute(foreground(Colour), Style) =>
+    send(Style, colour, Colour).
+style_attribute(background(Colour), Style) =>
+    send(Style, background, Colour).
+
+:- pce_begin_class(term_ellipsis, fragment,
+                   "Ellipsis that hides a part of the term").
+
+initialise(E, TB:text_buffer, Start:int) :->
+    send_super(E, initialise, TB, Start, 1, ellipsis).
+
+:- pce_end_class(term_ellipsis).

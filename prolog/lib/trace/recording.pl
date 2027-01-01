@@ -994,12 +994,10 @@ view_goal(F, Path:[name]) :->
     ),
     (   \+ get(F, mode, wait_user)
     ->  send(F, report, warning, 'Busy')
-    ;   new(Source, prolog_recorded_goal(F, ThePath)),
-        get(Source, value, Goal)
+    ;   in_debug_thread(F, goal_term(ThePath, Goal))
     ->  get(Tree, goal_text, ThePath, Comment),
         view_term(Goal, [ label('Goal'),
                           comment(Comment),
-                          source_object(Source),
                           expose(true)
                         ])
     ;   send(F, report, warning, 'Could not get this goal')
@@ -2615,7 +2613,6 @@ view_value(A) :->
     ->  format(string(Comment), 'Variable ~w', [Name]),
         view_term(Value, [ label(Comment),
                            comment(Comment),
-                           source_object(A),
                            expose(true)
                          ])
     ;   send(A, busy)
@@ -2640,26 +2637,6 @@ busy(A) :->
     send(View, report, warning, 'Busy').
 
 :- pce_end_class(prolog_value_annotation).
-
-:- pce_begin_class(prolog_recorded_goal, object,
-                   "Goal shown by the term viewer").
-
-variable(view, prolog_recording_view, get, "Window that shows the goal").
-variable(path, name,                  get, "Path of the goal").
-
-initialise(G, View:prolog_recording_view, Path:name) :->
-    send_super(G, initialise),
-    send(G, slot, view, View),
-    send(G, slot, path, Path).
-
-value(G, Goal:prolog) :<-
-    "Ask the debugged thread for the goal"::
-    get(G, view, View),
-    get(View, mode, wait_user),
-    get(G, path, Path),
-    in_debug_thread(View, goal_term(Path, Goal)).
-
-:- pce_end_class(prolog_recorded_goal).
 
 :- pce_begin_class(prolog_value_occurrence, fragment,
                    "Another occurrence of a variable").

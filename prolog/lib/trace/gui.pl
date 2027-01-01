@@ -1549,7 +1549,6 @@ details(B, Fragment:[prolog_frame_var_fragment], Action:[{view,copy}]) :->
         ;   view_term(Value,
                       [ label(TabLabel),
                         comment(Label),
-                        source_object(Frag),
                         expose(true)
                       ])
         )
