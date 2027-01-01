@@ -69,9 +69,8 @@ initialise(W) :->
     send(Frame, protect),               % reused: not destroyed with the
     send(Frame, kind, popup),           % frame it is transient for
     send(Frame, sensitive, @off),
-    send(Frame?tile, border, 1),       % border in the text colour
-    get(W, colour, Colour),
-    send(Frame?tile, border_colour, Colour),
+    send(Frame?tile, border, 1),
+    send(W, content_colours, @nil),
     send(W, gap, size(5, 2)),
     send(W, append, new(L, label(feedback, '', normal))),
     send(L, length, 0),
@@ -202,12 +201,33 @@ show_message(W, L:label, S:'string|graphical') :->
     (   send(S, instance_of, graphical)
     ->  send(L, selection, ''),
         send(L, displayed, @off),
-        get(W, gap, size(GX, GY)),
-        send(W, display, S, point(GX, GY)),
-        send(W, slot, content, S)
+        get(W, border, size(GX, GY)),   % <-gap is the class variable
+        send(W, display, S),
+        send(S, set, GX, GY),           % place the area, not the origin
+        send(W, slot, content, S),
+        send(W, content_colours, S)
     ;   send(L, displayed, @on),
-        send(L, selection, S)
+        send(L, selection, S),
+        send(W, content_colours, @nil)
     ).
+
+%   A figure that has a background needs it for its colours.  Use its
+%   colours for the entire balloon.  Otherwise the margin shows as a thick
+%   frame, e.g., if tooltips are dark while the figure is light.
+
+content_colours(W, Content:graphical*) :->
+    "Use the colours of Content if it has a background"::
+    (   Content \== @nil,
+        send(Content, instance_of, figure),
+        get(Content, background, Background),
+        send(Background, instance_of, colour)
+    ->  get(Content, display_colour, Colour)
+    ;   get(W, class_variable_value, background, Background),
+        get(W, class_variable_value, colour, Colour)
+    ),
+    send(W, background, Background),
+    send(W, colour, Colour),
+    send(W?frame?tile, border_colour, Colour). % border in the text colour
 
 remove_content(W) :->
     "Remove the graphical shown instead of the label; do not free it"::
