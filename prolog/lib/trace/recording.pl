@@ -912,6 +912,14 @@ quit(F) :->
     ;   send(F, destroy)
     ).
 
+release(F) :->
+    "My window is closed: stop browsing"::
+    send(F, request, quit).
+
+forget(F) :->
+    "My window is closed while the thread is killed"::
+    retractall(recording_view(_, _, F)).
+
 interrupt(F) :->
     "Stop running a goal to find the goals it called"::
     get(F, thread, Thread),

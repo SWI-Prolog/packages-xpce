@@ -1066,6 +1066,43 @@ test(goal_text_selected, [ On-Text-Colours == @on-'1 > 2  (failed)'-1 ]) :-
     get(GT?markup, value, Markup),      % only the colour of the selection
     aggregate_all(count, sub_atom(Markup, _, _, _, 'foreground='), Colours).
 
+%   Closing the window that holds the recording
+
+test(close_window, Result-Tabs-Mode-Asked == true(num(1))-2-wait_user-2) :-
+    browse(num(_), close_window(Tabs, Mode, Asked), Result).
+
+close_window(Tabs, Mode, Asked, View) :-
+    get(View, frame, Frame),
+    send(Frame, append_pane, new(picture), other),
+    close_frame(Frame, cancel, Asked1),
+    get(Frame?tabs?tabs, size, Tabs),
+    get(View, mode, Mode),              % still browsing
+    close_frame(Frame, close_window, Asked2),
+    Asked is Asked1+Asked2,
+    \+ object(View).
+
+%   close_frame(+Frame, +Answer, -Count)
+%
+%   Close Frame as the window manager does, pressing Answer in each of the
+%   Count dialogs.
+
+close_frame(Frame, Answer, Count) :-
+    new(Asked, number(0)),
+    new(T, timer(0.1, message(@prolog, press_in_confirm, Answer, Asked))),
+    send(T, start),
+    send(Frame, close),
+    send(T, stop),
+    free(T),
+    get(Asked, value, Count),
+    free(Asked).
+
+press_in_confirm(Answer, Asked) :-
+    get(@display?frames, find, @arg1?label == 'Confirm action', Fr),
+    get(Fr, member, dialog, D),
+    send(Asked, plus, 1),
+    get(D, member, Answer, Button),
+    send(Button, execute).
+
 bold(Goal, Text) :-
     goal_text([Goal], GT),
     marked(GT, 'weight="bold"', Text).

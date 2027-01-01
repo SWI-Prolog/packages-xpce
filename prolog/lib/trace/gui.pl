@@ -592,6 +592,51 @@ can_close(F, Ask:[bool]) :->
     ;   true
     ).
 
+%       If my window is closed, the thread that is waiting for me is killed
+%       if its console is in the same window or this ends Prolog.  In this
+%       case it must not continue the goal.  Otherwise it must not wait for
+%       me.
+
+close_warnings(F, Ends:bool, Warnings:chain) :<-
+    "What happens to the thread that is waiting for me"::
+    new(Warnings, chain),
+    (   get(F, mode, wait_user),
+        \+ closes_with_thread(F),       % told by the console
+        get(F, close_warning, Ends, Why)
+    ->  get(F, pane_label, Label),
+        send(Warnings, append, string('%s: %s', Label, Why))
+    ;   true
+    ).
+
+close_warning(_F, _Ends:bool, _Why:name) :<-
+    "What happens if I am closed while my thread is waiting"::
+    fail.
+
+close_confirmed(F, Ends:bool) :->
+    "Do not make my thread wait for me"::
+    (   \+ get(F, mode, wait_user)
+    ->  true
+    ;   (   Ends == @on
+        ;   closes_with_thread(F)
+        )
+    ->  send(F, forget)
+    ;   send(F, release)
+    ).
+
+forget(_F) :->
+    "I am closed while my thread is killed"::
+    true.
+
+release(_F) :->
+    "I am closed: tell my thread to continue"::
+    true.
+
+closes_with_thread(F) :-
+    get(F, thread, Thread),
+    Thread \== @nil,
+    get(@prolog_ide, thread_frame, Thread, Frame),
+    get(F, frame, Frame).
+
                  /*******************************
                  *        WAITING FOR ONE       *
                  *******************************/
@@ -961,6 +1006,17 @@ quit(F) :->
         ;   send(F, return, Action)
         )
     ).
+
+close_warning(_F, Ends:bool, Why:name) :<-
+    "What happens if I am closed while my thread is waiting"::
+    (   Ends == @on
+    ->  Why = 'The goal being debugged is stopped'
+    ;   Why = 'The goal continues without debugging'
+    ).
+
+release(F) :->
+    "Continue without debugging"::
+    send(F, return, nodebug).
 
 clear_stack_window(F) :->
     "Clear the stack window"::

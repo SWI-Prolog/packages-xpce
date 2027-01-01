@@ -141,12 +141,19 @@ Control-X 1 and Control-X o do the same. A pane says so using
 `pane ->handles_prefix'. In a dialog, Control-X cuts the selection of the
 text item that has the keyboard focus, if it has one.
 
-Closing a pane, a tab or the window first asks every pane involved
-->can_close. A pane that does not define it agrees. A terminal asks
+Closing a pane or a tab first asks every pane involved ->can_close. A pane that does not define it agrees. A terminal asks
 the user whether to close it if a query is running or a command is
 being typed, and the console that shows the messages of Prolog does the
 same, unless closing it ends Prolog. With the argument \const{@off},
 ->can_close does not ask but just fails.
+
+Closing a window that has more than one tab, ends Prolog while something
+is lost, or both, asks a single question. It tells whether this ends
+Prolog and lists what is lost, e.g., a query that is running. A pane adds
+to this list by defining <-close_warnings, which gets \const{@on} if
+closing the window ends Prolog and returns a chain of strings. Such a pane
+is not asked ->can_close. If the user agrees, it is sent ->close_confirmed
+with the same argument before the window is destroyed.
 
 
 \section{Where a new pane goes}			\label{sec:paneplacement}

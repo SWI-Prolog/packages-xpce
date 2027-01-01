@@ -785,16 +785,88 @@ close(F) :->
     "The user asked to close me"::
     (   closed_tab_just_now(F)
     ->  true
-    ;   get(F, tabs, TW),
-        get(TW?tabs, size, Count),
-        (   Count > 1,
-            \+ send(F, confirm_danger, close_tabs, 'Close %d tabs?', Count)
+    ;   send(F, confirm_close)
+    ->  ignore(send(F, record_arrangement)),
+        send(F, destroy)
+    ;   true
+    ).
+
+%       Ask at most once, telling all we lose, and then close all panes. A
+%       single pane that does not end the application may offer more choices
+%       than closing, so this one may ask itself.
+
+confirm_close(F) :->
+    "Succeed if I can be closed, asking the user if something is lost"::
+    get(F, panes, Panes),
+    chain_list(Panes, List),
+    (   panes_end_application(F, List)
+    ->  Ends = @on
+    ;   Ends = @off
+    ),
+    (   Ends == @off,
+        List = [Pane]
+    ->  pane_can_close(Pane)
+    ;   forall(member(P, List), pane_agrees(P)),
+        get(F?tabs?tabs, size, Count),
+        panes_close_warnings(List, Ends, Warnings),
+        (   Count =< 1,
+            Warnings == []
         ->  true
-        ;   send(F, can_close)
-        ->  ignore(send(F, record_arrangement)),
-            send(F, destroy)
-        ;   true
-        )
+        ;   close_question(Ends, Count, Action, Question),
+            atomics_to_string([Question|Warnings], Text),
+            send(F, confirm_danger, Action, '%s', Text)
+        ),
+        forall(member(P, List), pane_close_confirmed(P, Ends))
+    ).
+
+%   pane_agrees(+Pane) is semidet.
+%
+%   Ask a pane that does not tell what is lost by closing it.
+
+pane_agrees(P) :-
+    send(P, instance_of, pane_stack),
+    !,
+    get(P, members, Windows),
+    chain_list(Windows, List),
+    forall(member(W, List), pane_agrees(W)).
+pane_agrees(P) :-
+    send(P, has_get_method, close_warnings),
+    !.
+pane_agrees(P) :-
+    pane_can_close(P).
+
+close_question(@on, Count, 'Quit Prolog', Question) :-
+    (   Count > 1
+    ->  format(string(Question),
+               'Closing this window with ~D tabs ends Prolog.', [Count])
+    ;   Question = "Closing this window ends Prolog."
+    ).
+close_question(@off, Count, close_window, Question) :-
+    (   Count > 1
+    ->  format(string(Question), 'Close this window with ~D tabs?', [Count])
+    ;   Question = "Close this window?"
+    ).
+
+%   panes_close_warnings(+Panes, +Ends, -Lines)
+%
+%   Lines tell what is lost if all Panes are closed.  Each line is a string
+%   that starts with a newline.  Ends is @on if this ends the application.
+
+panes_close_warnings(Panes, Ends, Lines) :-
+    findall(Line,
+            ( member(P, Panes),
+              send(P, has_get_method, close_warnings),
+              get(P, close_warnings, Ends, Chain),
+              chain_list(Chain, Warnings),
+              member(Warning, Warnings),
+              get(Warning, value, Text),
+              format(string(Line), '\n  \u2022 ~w', [Text])
+            ), Lines).
+
+pane_close_confirmed(P, Ends) :-
+    (   send(P, has_send_method, close_confirmed)
+    ->  ignore(send(P, close_confirmed, Ends))
+    ;   true
     ).
 
 can_close(F) :->
@@ -2786,6 +2858,17 @@ can_close(_, _:[bool]) :->
     "Succeed if I agree to be closed; unless Ask is @off, I may ask"::
     true.
 
+%       If closing me loses something, a pane may also define
+%
+%         - <-close_warnings: Ends:bool --> chain
+%           Strings that tell what is lost.  Ends is @on if closing the
+%           window ends the application.
+%         - ->close_confirmed: Ends:bool
+%           The user agreed to close the window.
+%
+%       If a window is closed, `pane_frame ->confirm_close` uses these to
+%       ask for all its panes at once instead of ->can_close.
+
 %       Whether I handle the key sequences that start with Key myself.
 %       If not, the frame handles some, e.g., Control-X 1 (see
 %       `pane_frame ->shortcut`).  An editor or terminal does.
@@ -3361,6 +3444,22 @@ can_close(TP, Ask:[bool]) :->
     get(TP, members, Windows),
     chain_list(Windows, List),
     forall(member(W, List), pane_can_close(W, Ask)).
+
+close_warnings(TP, Ends:bool, Warnings:chain) :<-
+    "What is lost by closing my windows"::
+    get(TP, members, Windows),
+    new(Warnings, chain),
+    chain_list(Windows, List),
+    forall(( member(W, List),
+             send(W, has_get_method, close_warnings)
+           ),
+           send(Warnings, merge, ?(W, close_warnings, Ends))).
+
+close_confirmed(TP, Ends:bool) :->
+    "The user confirmed closing my windows"::
+    get(TP, members, Windows),
+    chain_list(Windows, List),
+    forall(member(W, List), pane_close_confirmed(W, Ends)).
 
 keep_alive(TP, Reply:bool) :<-
     "@on if one of my windows must keep the application alive"::
