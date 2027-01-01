@@ -2553,14 +2553,14 @@ help_message(A, What:{tag,summary}, Msg:graphical) :<-
     ;   Msg = Tip
     ).
 
-%   Tooltips are dark, also if the theme is light.  The syntax colours need the
-%   background of the editor.
+%   Tooltips may be dark while the theme is light.  The syntax colours need
+%   the background of the editor, which the balloon uses for its margin.
 
 value_tip(Markup, Tip) :-
     new(Tip, figure),
     send(Tip, background, ui_window_background),
     send(Tip, colour, ui_window_foreground),
-    send(Tip, border, 5),
+    send(Tip, border, 2),
     send(Tip, display, markup_text(Markup, @nil, fixed)).
 
 view_value(A) :->
