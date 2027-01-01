@@ -2946,13 +2946,13 @@ test(it_opens_in_a_window_of_the_ide, Classes == [term_viewer]) :-
     classes(Frame, Classes).
 
 test(its_windows_are_the_controls_and_the_term,
-     Names == [dialog, view]) :-
+     Names == [dialog, term_view]) :-
     no_frames,
     viewer(TV),
     get(TV, members, Chain),
     findall(N, (member_chain(W, Chain), get(W, class_name, N)), Names).
 
-test(and_the_term_is_written_in_the_view, true(Text == 'foo(bar,[1,2,3])')) :-
+test(and_the_term_is_written_in_the_view, true(Text == 'foo(bar, [1, 2, 3])')) :-
     no_frames,
     viewer(TV),
     get(TV, text_buffer, TB),
@@ -3002,6 +3002,125 @@ test(and_a_pinned_one_is_left_showing_what_it_shows,
     get(TV, pane_label, Label),
     get(TV, frame, Frame),
     classes(Frame, Panes).
+
+%       Ellipses.  Expanding one prints the term again using another layout.
+
+term_view(Term, Options, TV) :-
+    no_frames,
+    view_term(Term, [write_options(Options)]),
+    get(@prolog_ide, tool, term_viewer, TV).
+
+term_text(TV, Text) :-
+    get(TV, text_buffer, TB),
+    get(TB?contents, value, Text).
+
+%       Place of the first ellipsis
+
+ellipsis(TV, Offset) :-
+    term_text(TV, Text),
+    once(sub_atom(Text, Offset, _, _, '\u2026')).
+
+expand(TV, Text) :-
+    ellipsis(TV, Offset),
+    get(TV, view, View),
+    send(View, expand, Offset),
+    term_text(TV, Text).
+
+test(deep_terms_are_hidden, Text == 'f(g(h(\u2026)), _, A, A)') :-
+    term_view(f(g(h(i(j))), _, X, X), [max_depth(3)], TV),
+    term_text(TV, Text).
+
+test(expanding_keeps_the_names_of_variables,
+     T1-T2 == 'f(A, g(\u2026), _)'-'f(A, g(h(A, B, B)), _)') :-
+    term_view(f(X, g(h(X,Y,Y)), _), [max_depth(2)], TV),
+    term_text(TV, T1),
+    expand(TV, T2).
+
+test(long_lists_are_hidden,
+     [T1,T2,T3] == [ '[1, 2|\u2026]', '[1, 2, 3, 4|\u2026]',
+                     '[1, 2, 3, 4, 5, 6]' ]) :-
+    term_view([1,2,3,4,5,6], [max_length(2)], TV),
+    term_text(TV, T1),
+    expand(TV, T2),
+    expand(TV, T3).
+
+test(expanding_changes_the_layout, Lines1-Lines2 == 1-5) :-
+    length(L, 4),
+    maplist(=(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa), L),
+    term_view(f(x(L)), [max_depth(2)], TV),
+    lines(TV, Lines1),
+    expand(TV, _),
+    lines(TV, Lines2).
+
+lines(TV, Lines) :-
+    term_text(TV, Text),
+    atomic_list_concat(Parts, '\n', Text),
+    length(Parts, Lines).
+
+test(collapse, T2 == T1) :-
+    term_view(f(g(h(i))), [max_depth(2)], TV),
+    term_text(TV, T1),
+    expand(TV, T),
+    assertion(T == 'f(g(h(i)))'),
+    send(TV, collapse),
+    term_text(TV, T2).
+
+%       The second click of a double click does not select the new text
+
+test(click, [Clicked-Twice == T-T, true(Status \== highlight)]) :-
+    term_view(f(g(h(i))), [max_depth(2)], TV),
+    get(TV, view, View),
+    ellipsis(TV, Offset),
+    get(View?text_image, character_position, Offset, point(X0,Y0)),
+    X is X0+2,
+    Y is Y0-3,
+    click(View, X, Y),
+    term_text(TV, Clicked),
+    T = 'f(g(h(i)))',
+    click(View, X, Y),
+    term_text(TV, Twice),
+    get(View?editor, mark_status, Status).
+
+click(View, X, Y) :-
+    send(View, post_event, event(ms_left_down, View, X, Y)),
+    send(View, post_event, event(ms_left_up, View, X, Y)).
+
+test(everything, Text == 'f(g(h(i(j))))') :-
+    term_view(f(g(h(i(j)))), [max_depth(0)], TV),
+    term_text(TV, Text).
+
+test(a_clause, T1-T2 == 'a(A) :-\n    b(\u2026).\n'-'a(A) :-\n    b(c(A)).\n') :-
+    term_view((a(X):-b(c(X))), [max_depth(2)], TV),
+    term_text(TV, T1),
+    expand(TV, T2).
+
+test(a_cyclic_term, Text == '_S1, % where\n    _S1=f(_S1)') :-
+    X = f(X),
+    term_view(X, [], TV),
+    term_text(TV, Text).
+
+%       The colours are those of a term that is data, also if there are
+%       ellipses.
+
+test(it_has_colours, Words == [X,'"s"','Q a']) :-
+    X = 'A',
+    term_view(f(V,"s",V,'Q a',g(h(i))), [max_depth(2),quoted(true)], TV),
+    get(TV, text_buffer, TB),
+    findall(Word,
+            ( member(Word, [X,'"s"','Q a']),
+              get(TB, find, 0, Word, 1, start, At),
+              get(TB, find_fragment,
+                  and(message(@arg1, overlap, At),
+                      message(@arg1?style, sub, foreground)), _)
+            ), Words),
+    ellipsis(TV, _).
+
+test(the_layout_follows_the_width, Lines1-Lines2 == 1-3) :-
+    term_view(f(aaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbb,cccccccccc), [], TV),
+    lines(TV, Lines1),
+    send(TV, size, size(300,300)),
+    send(TV?view, resize),
+    lines(TV, Lines2).
 
 :- end_tests(term_viewer_pane).
 

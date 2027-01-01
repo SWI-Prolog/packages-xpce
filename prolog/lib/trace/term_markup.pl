@@ -36,6 +36,7 @@
           [ syntax_colours/0,
             goal_ranges/3,              % +Goal, -Start, -Ranges
             data_markup/2,              % +Text, -Markup
+            data_ranges/2,              % +Text, -Ranges
             ranges_markup/4,            % +Text, +Start, +Ranges, -Markup
             span_markup/3,              % +Attributes, +Markup0, -Markup
             escape_markup/2             % +Text, -Markup
@@ -95,12 +96,20 @@ goal_ranges(Goal, Start, Ranges) :-
 %   Text, e.g., due to operators or portray/1, it is shown without colours.
 
 data_markup(Text, Markup) :-
+    data_ranges(Text, Ranges),
+    ranges_markup(Text, 0, Ranges, Markup).
+
+%!  data_ranges(+Text:string, -Ranges) is det.
+%
+%   Ranges is a list range(Start,End,Attributes) as goal_ranges/3 for a term
+%   that is not a goal.  If we cannot read Text, Ranges is empty.
+
+data_ranges(Text, Ranges) :-
     syntax_colours,
     found_classes(prolog_colourise_data, Text, Found),
     (   memberchk(found(_,_,syntax_error(_,_)), Found)
-    ->  escape_markup(Text, Markup)
-    ;   class_ranges(Found, 0, Ranges),
-        ranges_markup(Text, 0, Ranges, Markup)
+    ->  Ranges = []
+    ;   class_ranges(Found, 0, Ranges)
     ).
 
 :- meta_predicate

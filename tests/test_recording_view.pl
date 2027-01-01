@@ -520,7 +520,10 @@ test(goal_term, [ Goal = _:isort([1,2,3], [1,2,3]) ]) :-
     browse(isort([4,1,2,3], _), goal_term(Goal), _).
 
 goal_term(Goal, View) :-                % need not be the current goal
-    get(prolog_recorded_goal(View, '1'), value, Goal).
+    send(View, view_goal, '1'),
+    get(@prolog_ide, tool, term_viewer, Viewer),
+    get(Viewer, term, Goal),
+    send(Viewer, destroy).
 
 %   Goals that have no children do not have a [+].
 
