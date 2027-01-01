@@ -55,8 +55,9 @@
 :- autoload(library(pairs), [pairs_values/2]).
 :- autoload(library(prolog_ddebug_session),
             [ dd_session/3, dd_current/2, dd_current_children/2, dd_move/3, dd_describe/3,
-              dd_filter/4, dd_path/2, dd_text_matches/2
+              dd_filter/4, dd_path/2, dd_text_matches/2, dd_outline/4
             ]).
+:- autoload(library(prolog_key_predicates), [key_predicates/2]).
 :- autoload(library(prolog_diagnose),
             [ dd_kind/2, dd_goal/2, dd_clause/2, dd_clauses/4, dd_location/2,
               dd_call_site/3, dd_call_location/2, dd_bindings/2, dd_clause_bindings/4,
@@ -129,9 +130,12 @@ default_limit(100).
 %     - message
 %       Tells why the last request failed.
 %     - which
-%       Goals shown in the tree.  One of `all`, `tabled` or `undefined`.
+%       Goals shown in the tree.  One of `all`, `tabled`, `undefined` or
+%       `key`.
+%     - key_predicates
+%       Result of key_predicates/2 after the user asked for `key`.
 %     - tables
-%       If `which` is not `all`, the result of dd_tabled/4 for the last
+%       If `which` is not `all`, the result of dd_outline/4 for the last
 %       move.
 %
 %   While waiting, the global variable `prolog_recording` provides the state
@@ -176,8 +180,8 @@ handle_filter(Text, Scope, Which, State0, State, View) :-
 
 %   filter(+Which, +Text, +Scope, +State0, -State, -Result)
 %
-%   As filter/4.  If we only show tabled goals, Result has the key `tables`
-%   with the result of dd_tabled/4.  If Text is not "", this has all goals
+%   As filter/4.  If we do not show all goals, Result has the key `tables`
+%   with the result of dd_outline/4.  If Text is not "", this has all goals
 %   below Scope and the view selects the ones that match.
 
 filter(all, Text, Scope, State0, State, Result) =>
@@ -185,25 +189,44 @@ filter(all, Text, Scope, State0, State, Result) =>
     filter(Text, Scope, State0, Result).
 filter(Which, Text, Scope, State0, State, Result) =>
     callers(State0.session, State0.limit, [], Callers),
-    Session0 = State0.session,
+    find_key_predicates(Which, State0, State1),
+    Session0 = State1.session,
     (   Text == ""
-    ->  tables(Which, Session0, Session, Tables, [reset(true)])
+    ->  tables(Which, State1, Session, Tables, [reset(true)])
     ;   dd_move(path(Scope), Session0, Session1),
-        tables(Which, Session1, Session2, Tables,
+        tables(Which, State1.put(session, Session1), Session2, Tables,
                [reset(true), open(all), max_goals(500)]),
         Session = Session0.put(#{ opened:Session2.opened,
                                   tables:Session2.tables })
     ),
-    State = State0.put(#{session:Session, tables:Tables}),
+    State = State1.put(#{session:Session, tables:Tables}),
     Result = #{ text:Text, scope:Scope, callers:Callers,
                 tables:Tables.put(reset, true) }.
 
-tables(tabled, S0, S, Tables, Options) =>
+find_key_predicates(key, State0, State),
+    \+ get_dict(key_predicates, State0, _) =>
+    dd_move(top, State0.session, Session),
+    dd_current(Session, Node),
+    dd_goal(Node, Goal),
+    key_predicates(Goal, PIs),
+    State = State0.put(key_predicates, PIs).
+find_key_predicates(_, State0, State) =>
+    State = State0.
+
+%   tables(+Which, +State, -Session, -Tables, +Options)
+
+tables(tabled, State, S, Tables, Options) =>
     append(Options, [open(decisive),max_goals(100),max_depth(6)], Options1),
-    dd_tabled(S0, S, Tables, Options1).
-tables(undefined, S0, S, Tables, Options) =>
+    dd_outline(State.session, S, Tables, Options1).
+tables(key, State, S, Tables, Options) =>
+    append(Options,
+           [ select(predicates(State.key_predicates)),
+             open(decisive),max_goals(100),max_depth(6)
+           ], Options1),
+    dd_outline(State.session, S, Tables, Options1).
+tables(undefined, State, S, Tables, Options) =>
     append(Options, [undefined(true),open(undefined),max_depth(6)], Options1),
-    dd_tabled(S0, S, Tables, Options1).
+    dd_outline(State.session, S, Tables, Options1).
 
 %   filter(+Text, +Scope, +State, -Result)
 %
@@ -273,7 +296,7 @@ request(move(Move), S0, S) =>
     S1 = S0.put(limit, Limit),
     (   S0.which == all
     ->  S = S1.put(session, Session1)
-    ;   tables(S0.which, Session1, Session, Tables, []),
+    ;   tables(S0.which, S1.put(session, Session1), Session, Tables, []),
         S = S1.put(#{session:Session, tables:Tables})
     ).
 request(more(Path), S0, S) =>
@@ -397,7 +420,7 @@ next_request(View, Request) :-
 %       As `definition` for the goal in the clause that called it.
 %     - next, message
 %     - tables
-%       Result of dd_tabled/4 if we do not show all goals.
+%       Result of dd_outline/4 if we do not show all goals.
 
 description(State, View, Description) :-
     Session = State.session,
@@ -966,7 +989,16 @@ show_filter(F, Result:prolog) :->
 
 tables_status(Tables, Result, Matches, Text) :-
     (   Result.text \== ""
-    ->  format(string(Text0), '~D matching tabled goals', [Matches])
+    ->  (   Result.which == key
+        ->  Kind = "goals for key predicates"
+        ;   Kind = "tabled goals"
+        ),
+        format(string(Text0), '~D matching ~s', [Matches, Kind])
+    ;   Result.which == key
+    ->  (   Tables.goals == []
+        ->  Text0 = "No goals for other key predicates below the query"
+        ;   Text0 = "Only goals for key predicates"
+        )
     ;   Result.which == tabled
     ->  Text0 = "Only tabled goals"
     ;   Tables.goals == []
@@ -1001,6 +1033,10 @@ show_notes(Notes, F) :-
     get(F, source, V),
     forall(member(Note, Notes), show_note(Note, V)).
 
+show_note(note(Start, Length, unbound(Places)), V) :-
+    !,
+    forall(member(Place, [Start|Places]),
+           send(V, note, prolog_unbound_variable(V, Place, Length))).
 show_note(note(Start, Length, What), V) :-
     note_markup(What, Markup),
     (   What = value(Clause, Name, _, Places)
@@ -1141,6 +1177,8 @@ resource(goal_failed,    image, image('port_fail.svg')).
 resource(goal_raised,    image, image('port_except.svg')).
 resource(goal_undefined, image, image('port_undefined.svg')).
 
+resource(key_goals,       image, image('key_goals.svg')).
+
 resource(table_true,      image, image('table_exit.svg')).
 resource(table_failed,    image, image('table_fail.svg')).
 resource(table_raised,    image, image('table_except.svg')).
@@ -1153,9 +1191,9 @@ variable(current, name*, get, "Path of the current goal").
 variable(text,    prolog, get, "Text to filter on").
 variable(scope,   name := top, get, "Only filter goals below this path").
 variable(applied, prolog, get, "Last filter we asked for").
-variable(which,   {all,tabled,undefined} := all, get,
+variable(which,   {all,key,tabled,undefined} := all, get,
          "Goals the user wants to see").
-variable(shows,   {all,tabled,undefined} := all, get,
+variable(shows,   {all,key,tabled,undefined} := all, get,
          "Goals I am showing").
 variable(expand,  name*, get, "User asked to see the children of this").
 variable(matches, int := 0, get, "Number of matching goals").
@@ -1263,7 +1301,7 @@ wanted(T, Filter:prolog) :<-
     get(T, which, Which),
     Filter = filter(Text, Scope, Which).
 
-which(T, Which:{all,tabled,undefined}) :->
+which(T, Which:{all,key,tabled,undefined}) :->
     "Show all goals or only some"::
     send(T, slot, which, Which),
     get(T, container, prolog_recording_view, View),
@@ -1330,6 +1368,7 @@ show_filter(T, Result:prolog) :->
     ).
 
 shows_label(all,       'Goals').
+shows_label(key,       'Goals for key predicates').
 shows_label(tabled,    'Tabled goals').
 shows_label(undefined, 'Undefined tabled goals').
 
@@ -1405,7 +1444,7 @@ is_filtered(T) :-
 
 %   If we only show tabled goals, the tree is made from tabled_goal/4.  The
 %   thread that is debugged finds the goals below a goal if the user goes
-%   there, using dd_tabled/4.
+%   there, using dd_outline/4.
 
 show_tables(Tables, T) :-
     (   get_dict(reset, Tables, true)
@@ -1472,7 +1511,7 @@ new_table_node(Path, Goal, Node, T) :-
     ->  negated_result(Result0, Result)
     ;   Result = Result0
     ),
-    atom_concat(table_, Result, ImageName),
+    result_image(Goal, Result, ImageName),
     pce_image(ImageName, Image),
     (   can_open_table(Path, Goal, T)
     ->  CanExpand = @on
@@ -1831,6 +1870,9 @@ remark_warning(Description, Warning) :-
 
 goal_image(Description, Image) :-
     goal_result(Description, Result),
+    result_image(Description, Result, Image).
+
+result_image(Description, Result, Image) :-
     (   get_dict(tabled, Description, true)
     ->  atom_concat(table_, Result, Image)
     ;   atom_concat(goal_, Result, Image)
@@ -1895,6 +1937,8 @@ more_node(Path, Id) :-
 %
 %   Buttons that select the goals to show.  At most one is active.
 
+tree_button(key,       'K', key_goals,
+            'Show only goals for key predicates').
 tree_button(tabled,    'T', table_true,      'Show only tabled goals').
 tree_button(undefined, 'U', table_undefined, 'Show only undefined tabled goals').
 
@@ -1969,7 +2013,7 @@ filter(D, Text:prolog) :->
     get(View, member, stack, Tree),
     send(Tree, filter, Text).
 
-show_only(D, Which:{tabled,undefined}, Only:bool) :->
+show_only(D, Which:{key,tabled,undefined}, Only:bool) :->
     "Show only some goals or, if Only is @off, all goals"::
     get(D, container, prolog_recording_view, View),
     get(View, member, stack, Tree),
@@ -1979,7 +2023,7 @@ show_only(D, Which:{tabled,undefined}, Only:bool) :->
     ),
     send(D, stop).                      % clicking a button gave us the keyboard
 
-which(D, Which:{all,tabled,undefined}) :->
+which(D, Which:{all,key,tabled,undefined}) :->
     "Update the buttons"::
     get(D, member, tool_bar, TB),
     forall(tree_button(Name, _, _, _),
@@ -2328,3 +2372,13 @@ copy_value(F) :->
     send(F?annotation, copy_value).
 
 :- pce_end_class(prolog_value_occurrence).
+
+:- pce_begin_class(prolog_unbound_variable, fragment,
+                   "Occurrence of a variable that has no value").
+
+help_message(_F, What:{tag,summary}, Msg:string) :<-
+    "Tell the variable is unbound"::
+    What == tag,
+    new(Msg, string('(unbound)')).
+
+:- pce_end_class(prolog_unbound_variable).

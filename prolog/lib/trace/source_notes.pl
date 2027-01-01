@@ -60,6 +60,9 @@ location in the file.  What is one of
   - value(Clause, Name, Text, Places)
     Variable Name of Clause has the value Text.  Places are the start
     locations of the other occurrences of the variable.
+  - unbound(Places)
+    The variable is unbound.  Places as above.  This is only shown if the
+    user hovers the variable.
   - result(Text)
     Result of a goal.
 
@@ -71,35 +74,46 @@ binding_markup/3 are used by the thread that runs xpce.
 %
 %   Notes for the values of variables, placed at the first time the variable
 %   appears in the clause.  Bindings is a list Name=Value.  There are no
-%   notes for variables that are unbound or whose name starts with `_`.
+%   notes for variables whose name starts with `_`.
 
 clause_notes(Clause, Bindings0, Notes) :-
     copy_term(Bindings0, Bindings, _),
-    name_unbound(Bindings, Named),
+    name_unbound(Bindings, Named, Unbound),
     numbervars(Named, 0, _, [singletons(true)]),
-    (   Named \== [],
+    (   Bindings \== [],
         clause_variables(Clause, Variables)
     ->  findall(note(Start, Length, value(Clause,Name,Text,Places)),
                 ( member(Name=Value, Named),
-                  findall(P, member(var(Name,P), Variables), [Start|Places]),
-                  atom_length(Name, Length),
+                  occurrences(Name, Variables, Start, Places, Length),
                   value_text(Value, Text)
-                ), Notes)
+                ), Notes, Notes1),
+        findall(note(Start, Length, unbound(Places)),
+                ( member(Name, Unbound),
+                  occurrences(Name, Variables, Start, Places, Length)
+                ), Notes1)
     ;   Notes = []
     ).
 
-%   Give unbound variables their name and remove them from the bindings.
+occurrences(Name, Variables, Start, Places, Length) :-
+    findall(P, member(var(Name,P), Variables), [Start|Places]),
+    atom_length(Name, Length).
 
-name_unbound([], Named) =>
-    Named = [].
-name_unbound([Name=Value|T], Named), var(Value) =>
+%   name_unbound(+Bindings, -Named, -Unbound)
+%
+%   Give unbound variables their name and return these names in Unbound.
+
+name_unbound([], Named, Unbound) =>
+    Named = [],
+    Unbound = [].
+name_unbound([Name=Value|T], Named, Unbound), var(Value) =>
     Value = '$VAR'(Name),
-    name_unbound(T, Named).
-name_unbound([Name=_|T], Named), sub_atom(Name, 0, _, _, '_') =>
-    name_unbound(T, Named).
-name_unbound([Name=Value|T], Named) =>
+    Unbound = [Name|Unbound1],
+    name_unbound(T, Named, Unbound1).
+name_unbound([Name=_|T], Named, Unbound), sub_atom(Name, 0, _, _, '_') =>
+    name_unbound(T, Named, Unbound).
+name_unbound([Name=Value|T], Named, Unbound) =>
     Named = [Name=Value|Named1],
-    name_unbound(T, Named1).
+    name_unbound(T, Named1, Unbound).
 
 %   Text for a single line.  This is cut at the right margin, so there is no
 %   need for a long text.

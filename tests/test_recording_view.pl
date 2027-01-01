@@ -218,6 +218,9 @@ bindings(View, Text) :-
 
 text_goal(X) :- atom_length(X, _).
 
+unbound_goal(X) :- no_value(X).
+no_value(_).
+
 :- begin_tests(recording_view).
 
 test(quit, [ Result == true(isort([2,1], [1,2])) ]) :-
@@ -377,6 +380,21 @@ value_annotation(View, Name, A) :-
         and(message(@arg1, instance_of, prolog_value_annotation),
             @arg1?name == Name),
         A).
+
+test(unbound, Texts == ["(unbound)"]) :-
+    browse(unbound_goal(_), unbound_tips(Texts), _).
+
+unbound_tips(Texts, View) :-
+    get(View?source?text_buffer, find_all_fragments,
+        message(@arg1, instance_of, prolog_unbound_variable), Chain),
+    chain_list(Chain, Fragments),
+    findall(Text,
+            ( member(F, Fragments),
+              get(F, help_message, tag, Msg),
+              get(Msg, value, Text0),
+              atom_string(Text0, Text)
+            ), Texts0),
+    sort(Texts0, Texts).
 
 %   The tooltip and the popup are the same for all occurrences.
 
@@ -565,6 +583,19 @@ tabled(T1, Labels, Path, View) :-
     goals(View, top, Labels),
     ask(View, down),
     current(View, Path).
+
+%   As above, for goals of key predicates.  These are no_win/1 and win/1.
+
+test(key_goals, [ Paths-Labels ==
+                  [top,'2.1','2.1.2.1','2.1.2.1.2.1',
+                   '2.1.2.1.3.1']-
+                  ['not win(1)  (1 answer, undefined)'] ]) :-
+    browse(no_win(1), key_goals(Paths, Labels), _).
+
+key_goals(Paths, Labels, View) :-
+    ask(View, source_typed(0'K)),
+    paths(View, Paths),
+    goals(View, top, Labels).
 
 %   Only one of the buttons is active
 
