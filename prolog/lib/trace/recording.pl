@@ -2560,7 +2560,6 @@ value_tip(Markup, Tip) :-
     new(Tip, figure),
     send(Tip, background, ui_window_background),
     send(Tip, colour, ui_window_foreground),
-    send(Tip, border, 2),
     send(Tip, display, markup_text(Markup, @nil, fixed)).
 
 view_value(A) :->

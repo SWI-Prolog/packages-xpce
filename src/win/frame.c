@@ -808,6 +808,16 @@ getImageFrame(FrameObj fr)
 }
 
 
+/* True if popups over fr can be transparent, such that they may have
+ * rounded corners and a shadow.
+ */
+
+static BoolObj
+getTransparentPopupsFrame(FrameObj fr)
+{ answer(ws_rounded_popups(fr) ? ON : OFF);
+}
+
+
 static Image
 getSdlTestImageFrame(FrameObj fr)
 { if ( createdFrame(fr) )
@@ -2442,6 +2452,8 @@ static getdecl get_frame[] =
      NAME_organisation, "@on if the application must not end while I am visible"),
   GM(NAME_image, 0, "image", NULL, getImageFrame,
      NAME_conversion, "Image with the pixels of the frame"),
+  GM(NAME_transparentPopups, 0, "bool", NULL, getTransparentPopupsFrame,
+     NAME_popup, "@on if popups shown over me can be transparent"),
   GM(NAME_sdlTestImage, 0, "image", NULL, getSdlTestImageFrame,
      NAME_test, "Image of what the renderer draws (testing)"),
   GM(NAME_keyboardFocus, 0, "window", NULL, getKeyboardFocusFrame,

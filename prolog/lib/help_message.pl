@@ -47,7 +47,18 @@ make_help_message_window(W) :-
 class_variable(background, colour, ui_tooltip_background,
                "Balloon background").
 class_variable(colour, colour, ui_tooltip_foreground,
-               "Balloon text and border colour").
+               "Balloon text colour").
+class_variable(border_colour, colour, ui_separator,
+               "Colour of the outline of the balloon").
+class_variable(radius, '0..', 4,
+               "Radius of the corners").
+:- if(current_prolog_flag(apple, true)). % the system adds a shadow
+class_variable(shadow, 'shadow*', @nil,
+               "Drop shadow (needs a compositor)").
+:- else.
+class_variable(shadow, 'shadow*', shadow(0, 2, 6, colour(@default, 0, 0, 0, 90)),
+               "Drop shadow (needs a compositor)").
+:- endif.
 
 variable(handler,       handler,        get, "Handler for intercept").
 variable(key_handler,   handler,        get, "Hide on a key").
@@ -55,6 +66,12 @@ variable(message,       'string|graphical*', get,
          "Currently displayed message").
 variable(content,       graphical*,     get,
          "Graphical shown instead of the label").
+variable(balloon,       box,            get,
+         "Background and outline").
+
+%   The balloon is a box, drawn below the text, that has an outline and, if
+%   the window can be transparent, rounded corners and a shadow.  In this
+%   case the window is larger than the balloon to make room for the shadow.
 
 %   As tooltips elsewhere, a key hides the balloon.  The key is not
 %   consumed: ->key_hide fails.
@@ -69,11 +86,16 @@ initialise(W) :->
     send(Frame, protect),               % reused: not destroyed with the
     send(Frame, kind, popup),           % frame it is transient for
     send(Frame, sensitive, @off),
-    send(Frame?tile, border, 1),
-    send(W, content_colours, @nil),
-    send(W, gap, size(5, 2)),
-    send(W, append, new(L, label(feedback, '', normal))),
+    send(Frame?tile, border, 0),
+    send(W, pen, 0),
+    send(W, slot, balloon, new(Balloon, box)),
+    get(W, class_variable_value, border_colour, Border),
+    send(Balloon, colour, Border),
+    send(W, display, Balloon),
+    send(W, display, new(L, label(feedback, '', normal))),
+    send(L, auto_align, @off),
     send(L, length, 0),
+    send(W, content_colours, @nil),
     send(Frame, create).
 
 %   Do not leave the handler behind if the window is freed anyway.
@@ -183,7 +205,7 @@ feedback(W, S:'string|graphical*', Ev:event, For:[any]*) :->
         ;   true                        % does not show a popup that moves
         ),
         send(W, show_message, L, S),
-        send(W, layout),
+        send(W, style_balloon, Ev),
         send(W?frame, fit),
         send(W, adjust_position, Ev),
         get(W, display, D),
@@ -201,15 +223,55 @@ show_message(W, L:label, S:'string|graphical') :->
     (   send(S, instance_of, graphical)
     ->  send(L, selection, ''),
         send(L, displayed, @off),
-        get(W, border, size(GX, GY)),   % <-gap is the class variable
         send(W, display, S),
-        send(S, set, GX, GY),           % place the area, not the origin
         send(W, slot, content, S),
         send(W, content_colours, S)
     ;   send(L, displayed, @on),
         send(L, selection, S),
         send(W, content_colours, @nil)
     ).
+
+%   style_balloon(+Event) gives the balloon a shadow if the window can be
+%   transparent and places it around the message.
+
+style_balloon(W, Ev:event) :->
+    "Place the balloon around the message"::
+    get(W, balloon, Balloon),
+    (   get(Ev, frame, Frame),
+        get(Frame, transparent_popups, @on)
+    ->  get(W, class_variable_value, radius, Radius),
+        get(W, class_variable_value, shadow, Shadow),
+        send(W, background, colour(@default, 0, 0, 0, 0))
+    ;   Radius = 0,
+        Shadow = @nil,
+        send(W, background, Balloon?fill)
+    ),
+    send(Balloon, radius, Radius),
+    send(Balloon, shadow, Shadow),
+    shadow_margin(Shadow, Margin),
+    send(W, border, size(Margin, Margin)),
+    (   get(W, content, Content),
+        Content \== @nil
+    ->  true
+    ;   get(W, member, feedback, Content)
+    ),
+    get(Content, area, area(_, _, CW, CH)),
+    balloon_padding(PX, PY),
+    send(Content, set, Margin+PX, Margin+PY), % place area, not the origin
+    send(Balloon, set, Margin, Margin, CW+2*PX, CH+2*PY).
+
+balloon_padding(7, 4).
+
+%   Room needed for the shadow.
+
+shadow_margin(@nil, 0) :-
+    !.
+shadow_margin(Shadow, Margin) :-
+    get(Shadow, x_offset, DX),
+    get(Shadow, y_offset, DY),
+    get(Shadow, blur, Blur),
+    get(Shadow, spread, Spread),
+    Margin is max(abs(DX), abs(DY))+Blur+max(0, Spread)+1.
 
 %   A figure that has a background needs it for its colours.  Use its
 %   colours for the entire balloon.  Otherwise the margin shows as a thick
@@ -225,9 +287,8 @@ content_colours(W, Content:graphical*) :->
     ;   get(W, class_variable_value, background, Background),
         get(W, class_variable_value, colour, Colour)
     ),
-    send(W, background, Background),
     send(W, colour, Colour),
-    send(W?frame?tile, border_colour, Colour). % border in the text colour
+    send(W?balloon, fill, Background).
 
 remove_content(W) :->
     "Remove the graphical shown instead of the label; do not free it"::
@@ -245,7 +306,8 @@ adjust_position(W, Ev:event) :->
     "Fix the position of the feedback window"::
     get(Ev, frame, Frame),
     get(Ev, position, Frame, P),
-    get(P, plus, point(5,5), Pt),
+    get(P, plus, point(5,5), Pt),       % the window must not be below the
+                                        % pointer, including its shadow
     send(W, transient_for, Frame),
     send(W?frame, open, Pt).
 

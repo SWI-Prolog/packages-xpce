@@ -178,7 +178,7 @@ test(graphical_message,
     free(B),
     free(Tip).
 test(graphical_colours,
-     [ [BG1,FG1,Border1,BG2,FG2] == [yellow,red,red,BG0,FG0] ]) :-
+     [ [BG1,FG1,Border1,BG2,FG2] == [yellow,red,ui_separator,BG0,FG0] ]) :-
     W = @help_message_window,
     get(W, member, feedback, L),
     send(W, show_message, L, string('Plain')),
@@ -189,19 +189,40 @@ test(graphical_colours,
     send(Tip, display, text('Coloured')),
     send(W, show_message, L, Tip),
     colours(W, BG1, FG1),
-    get(W?frame?tile?border_colour, name, Border1),
+    get(W?balloon?colour, name, Border1),
     send(W, show_message, L, string('Plain')),
     colours(W, BG2, FG2),
     free(Tip).
-test(graphical_margin, [X-Y == 5-2]) :-       % as the gap of the window
-    W = @help_message_window,
-    get(W, member, feedback, L),
+%   The message is centred in the balloon.  If the window can be transparent
+%   the balloon has a shadow for which there must be room in the window.
+
+test(balloon, [ condition(combo_boxes),
+                [Left-Top,Shadow] == [Right-Bottom,Transparent] ]) :-
+    new(D, dialog),
+    send(D, append, new(B, button(one))),
     new(Tip, figure),
     send(Tip, border, 3),
     send(Tip, display, text('Centred')),
-    send(W, show_message, L, Tip),
-    get(Tip, area, area(X, Y, _, _)),
-    send(W, show_message, L, string('Plain')),
+    send(B, tooltip, Tip),
+    send(D, open),
+    new(Ev, event(loc_still, D, 10, 10)),
+    send(B, show_help_message, tag, Ev),
+    W = @help_message_window,
+    get(Tip, area, area(X, Y, CW, CH)),
+    get(W?balloon, area, area(BX, BY, BW, BH)),
+    Left is X-BX,
+    Top is Y-BY,
+    Right is BW-CW-Left,
+    Bottom is BH-CH-Top,
+    get(D?frame, transparent_popups, Transparent),
+    (   BX > 0,
+        get(W?balloon, shadow, Sh),
+        Sh \== @nil
+    ->  Shadow = @on
+    ;   Shadow = @off
+    ),
+    send(W, hide),
+    send(D?frame, destroy),
     free(Tip).
 test(graphical_balloon, [ condition(combo_boxes),
                           [Shown, Fits] == [Tip, true] ]) :-
@@ -221,7 +242,7 @@ test(graphical_balloon, [ condition(combo_boxes),
     free(Tip).
 
 colours(W, Background, Colour) :-
-    get(W?background, name, Background),
+    get(W?balloon?fill, name, Background),
     get(W?colour, name, Colour).
 
 %   A cycle menu shows the selected item
