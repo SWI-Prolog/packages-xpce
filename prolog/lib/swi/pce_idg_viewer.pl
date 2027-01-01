@@ -50,14 +50,19 @@
 :- use_module(library(focus_graph),
               [focus_graph/5, focus_hidden/6, focus_show_all/4]).
 :- use_module(library(pce_filter_item), []).
+:- use_module(table_graph,
+              [ table_graph/4, is_table_graph/1, table_graph_delete/1,
+                table_graph_status/2, table_graph_predicates/3, table_graph_patterns/4,
+                call_pattern/2, edge_total/2, edge_sum/2
+              ]).
 :- use_module(library(tabbed_window), []).
 :- use_module(library(pce_pin_button), []).
-:- autoload(library(pce_util), [center_on/2]).
+:- autoload(library(pce_util), [center_on/2, default/3]).
 :- autoload(library(edit), [edit/1]).
 :- autoload(library(apply),
             [maplist/3, foldl/4, foldl/5, include/3, exclude/3, partition/4]).
 :- autoload(library(lists),
-            [ member/2, append/3, append/2, sum_list/2, last/2,
+            [ member/2, append/3, append/2, last/2,
               list_to_set/2, selectchk/3
             ]).
 :- autoload(library(pairs),
@@ -94,7 +99,33 @@ predicates are in one module, that module is expanded initially.  The predicate 
 '$idg_predicate_edges'/3, which reads the IDG of any thread.  The call
 patterns are computed by the thread that owns the IDG, using
 call_in_thread/3 for another thread.
+
+Tables that are not incremental have no IDG.  The viewer can also show the
+dependencies for the tables of a goal as found by table_dependencies/3.  In
+this case the _thread_ is the identifier of this graph.  See
+library(swi/table_graph).  This has edges due to negation, which are dashed
+and red, and marks tables with undefined answers instead of invalid nodes.
 */
+
+%   predicate_edges(+Thread, -Nodes, -Edges)
+%
+%   The graph per predicate for the IDG of Thread or a graph of tables.
+
+predicate_edges(Thread, Nodes, Edges) :-
+    (   is_table_graph(Thread)
+    ->  table_graph_predicates(Thread, Nodes, Edges)
+    ;   '$idg_predicate_edges'(Thread, Nodes, Edges)
+    ).
+
+%   graph_type(+Thread, -Type)
+%
+%   Type is one of `idg` or `tables`.
+
+graph_type(Thread, Type) :-
+    (   is_table_graph(Thread)
+    ->  Type = tables
+    ;   Type = idg
+    ).
 
 %!  idg_graph(+Thread, +Expanded, -Graph) is det.
 %
@@ -119,7 +150,7 @@ call_in_thread/3 for another thread.
 %   Edges is a list of edge(FromId, ToId, Count) between nodes.
 
 idg_graph(Thread, Expanded0, graph(Items, Edges)) :-
-    '$idg_predicate_edges'(Thread, PNodes, PEdges),
+    predicate_edges(Thread, PNodes, PEdges),
     findall(M, member(node(M:_, _, _), PNodes), Ms0),
     sort(Ms0, Ms),
     (   Ms = [M1],
@@ -284,7 +315,7 @@ display_edges(PEdges, Expanded, PatPreds, PatEdges, Edges) :-
     findall(edge(F, T, C),
             ( member((F-T)-Cs, ByEdge),
               \+ ( F == T, is_group(F) ),
-              sum_list(Cs, C)
+              edge_sum(Cs, C)
             ), Edges).
 
 is_group(module(_)).
@@ -305,7 +336,9 @@ key_id(pred(PI), Expanded, Id) :-
 pattern_data(_, [], [], []) :-
     !.
 pattern_data(Thread, Preds, Nodes, Edges) :-
-    (   Thread == shared
+    (   is_table_graph(Thread)
+    ->  table_graph_patterns(Thread, Preds, Nodes, Edges)
+    ;   Thread == shared
     ->  pattern_data_in(shared, Preds, Nodes, Edges)
     ;   thread_self(Me),
         same_thread(Me, Thread)
@@ -401,22 +434,6 @@ trie_key(Trie, Preds, Key) :-
     ->  call_pattern(Head, Pattern),
         Key = pattern(PI, Pattern)
     ;   Key = pred(PI)
-    ).
-
-%   call_pattern(+Head, -Pattern)
-%
-%   Pattern has `+` for the arguments of Head that are bound and `-`
-%   for those that are free.
-
-call_pattern(Head, Pattern) :-
-    Head =.. [Name|Args],
-    maplist(arg_mode, Args, Modes),
-    Pattern =.. [Name|Modes].
-
-arg_mode(Arg, Mode) :-
-    (   var(Arg)
-    ->  Mode = (-)
-    ;   Mode = (+)
     ).
 
 count(Trie, Key) :-
@@ -545,11 +562,13 @@ idg_relatives(PEdges, Dir, Pred, Related) :-
             Related).
 
 dir_edge(up, PEdges, Pred, Other, C) :-
-    member(edge(Other, Pred, C), PEdges),
-    Other \== Pred.
+    member(edge(Other, Pred, C0), PEdges),
+    Other \== Pred,
+    edge_total(C0, C).
 dir_edge(down, PEdges, Pred, Other, C) :-
-    member(edge(Pred, Other, C), PEdges),
-    Other \== Pred.
+    member(edge(Pred, Other, C0), PEdges),
+    Other \== Pred,
+    edge_total(C0, C).
 
 
                  /*******************************
@@ -573,12 +592,15 @@ dir_edge(down, PEdges, Pred, Other, C) :-
 %       The graph is the focus graph of PI.  The tooltips say what a
 %       click does there: show the call patterns of PI or focus on
 %       another predicate.
+%     - type(+Type)
+%       One of `idg` (default) or `tables` if this is the graph for tables
+%       that are not incremental.
 
 idg_dot(Graph, Dot, Names) :-
     idg_dot(Graph, Dot, Names, []).
 
 idg_dot(graph(Items, Edges), Dot, Names, Options) :-
-    option(focus(Focus), Options, none),
+    context(Options, Context),
     item_names(Items, 1, _, Names, []),
     with_output_to(
         string(Dot),
@@ -586,10 +608,18 @@ idg_dot(graph(Items, Edges), Dot, Names, Options) :-
           format('  rankdir=LR;~n'),
           format('  node [fontname="sans-serif", fontsize=10];~n'),
           format('  edge [arrowsize=0.6];~n'),
-          forall(member(Item, Items), dot_item(Item, Names, Focus, 1)),
+          forall(member(Item, Items), dot_item(Item, Names, Context, 1)),
           forall(member(Edge, Edges), dot_edge(Edge, Names)),
           format('}~n')
         )).
+
+%   context(+Options, -Context)
+%
+%   Context is a term context(Focus, Type).
+
+context(Options, context(Focus, Type)) :-
+    option(focus(Focus), Options, none),
+    option(type(Type), Options, idg).
 
 %   item_names(+Items, +N0, -N, -Names, ?Tail)
 %
@@ -619,13 +649,16 @@ dot_item(node(more(Dir, PI), Label, NPreds, NEdges, more), Names, _,
     format('~t~*|  ~w [label=~q, shape=box, style="dashed,rounded", \c
             color="#909090", fontcolor="#606060", tooltip=~q];~n',
            [Indent, Name, Text, Tooltip]).
-dot_item(node(Id, Label, Count, Invalid, Kind), Names, Focus, Indent) :-
+dot_item(node(Id, Label, Count, Invalid, Kind), Names, Context, Indent) :-
     memberchk(Name-Id, Names),
     kind_shape(Kind, Shape),
-    counted_nodes(Count, Invalid, Counts),
-    node_tooltip(Id, Kind, Counts, Focus, Tooltip),
+    Context = context(_, Type),
+    counted_nodes(Type, Count, Invalid, Counts),
+    node_tooltip(Id, Kind, Counts, Context, Tooltip),
     (   Invalid > 0
-    ->  Style = ', style=filled, fillcolor="#f4b6b6", fontcolor=black'
+    ->  mark_fill(Type, Fill),
+        format(string(Style), ', style=filled, fillcolor=~q, fontcolor=black',
+               [Fill])
     ;   Style = ''
     ),
     (   Kind == dynamic_table
@@ -638,14 +671,15 @@ dot_item(node(Id, Label, Count, Invalid, Kind), Names, Focus, Indent) :-
         format('~t~*|  ~w [label=~q, shape=~w, tooltip=~q~w];~n',
                [Indent, Name, Text, Shape, Tooltip, Style])
     ).
-dot_item(cluster(Id, Label, Count, Invalid, Children), Names, Focus,
+dot_item(cluster(Id, Label, Count, Invalid, Children), Names, Context,
          Indent) :-
     memberchk(Name-Id, Names),
-    counted_nodes(Count, Invalid, Counts),
+    Context = context(_, Type),
+    counted_nodes(Type, Count, Invalid, Counts),
     format(string(Text), '~w\n~w', [Label, Counts]),
     cluster_tooltip(Id, Counts, Tooltip),
     (   Invalid > 0
-    ->  Colour = "#c04040"
+    ->  mark_frame(Type, Colour)
     ;   Colour = "#909090"
     ),
     format('~t~*|  subgraph ~w {~n', [Indent, Name]),
@@ -653,7 +687,7 @@ dot_item(cluster(Id, Label, Count, Invalid, Children), Names, Focus,
             fontname="sans-serif"; fontsize=10;~n',
            [Indent, Text, Tooltip, Colour]),
     Indent1 is Indent+2,
-    forall(member(Item, Children), dot_item(Item, Names, Focus, Indent1)),
+    forall(member(Item, Children), dot_item(Item, Names, Context, Indent1)),
     format('~t~*|  }~n', [Indent]).
 
 kind_shape(module,  tab).
@@ -673,19 +707,36 @@ replace_all(From-To, Text0, Text) :-
     atomic_list_concat(Parts, From, Text0),
     atomic_list_concat(Parts, To, Text).
 
-counted_nodes(Count, Invalid, Text) :-
+%   mark_fill(+Type, -Colour)
+%   mark_frame(+Type, -Colour)
+%
+%   Colours for a node with invalid IDG nodes or undefined answers and for a
+%   cluster with such nodes.
+
+mark_fill(idg,    "#f4b6b6").
+mark_fill(tables, "#f6d98c").
+
+mark_frame(idg,    "#c04040").
+mark_frame(tables, "#b08000").
+
+%   counted_nodes(+Type, +Count, +Marked, -Text)
+
+counted_nodes(Type, Count, Marked, Text) :-
     (   Count == 1
-    ->  What = node
-    ;   What = nodes
+    ->  count_names(Type, What, _, Mark)
+    ;   count_names(Type, _, What, Mark)
     ),
-    (   Invalid > 0
-    ->  format(string(Text), '~D ~w, ~D invalid', [Count, What, Invalid])
+    (   Marked > 0
+    ->  format(string(Text), '~D ~w, ~D ~w', [Count, What, Marked, Mark])
     ;   format(string(Text), '~D ~w', [Count, What])
     ).
 
-%   node_tooltip(+Id, +Kind, +Counts, +Focus, -Tooltip)
+count_names(idg,    node, nodes, invalid).
+count_names(tables, goal, goals, undefined).
+
+%   node_tooltip(+Id, +Kind, +Counts, +Context, -Tooltip)
 %
-%   Focus is the predicate of the focus graph or `none` for the
+%   The focus is the predicate of the focus graph or `none` for the
 %   overview.  In the focus graph, clicking another predicate focuses
 %   it.
 
@@ -700,17 +751,17 @@ node_tooltip(no_file, _, Counts, _, Tooltip) :-
     format(string(Tooltip),
            'Predicates of user without a file, e.g., asserted data: ~w \c
             (click to expand)', [Counts]).
-node_tooltip(pred(PI), Kind, Counts, Focus, Tooltip) :-
+node_tooltip(pred(PI), Kind, Counts, context(Focus, Type), Tooltip) :-
     !,
-    kind_name(Kind, KindName),
+    kind_name(Type, Kind, KindName),
     (   ( Focus == none ; Focus == PI )
     ->  Click = 'click for call patterns'
     ;   Click = 'click to focus'
     ),
     format(string(Tooltip), '~q (~w): ~w (~w)',
            [PI, KindName, Counts, Click]).
-node_tooltip(pattern(PI, Pattern), Kind, Counts, _, Tooltip) :-
-    kind_name(Kind, KindName),
+node_tooltip(pattern(PI, Pattern), Kind, Counts, context(_, Type), Tooltip) :-
+    kind_name(Type, Kind, KindName),
     PI = M:_,
     format(string(Tooltip), '~q (~w): ~w (click to collapse)',
            [M:Pattern, KindName, Counts]).
@@ -743,23 +794,43 @@ more_tooltip(Dir, PI, NPreds, NEdges, Tooltip) :-
                [PI, NPreds, P, NEdges, E, PI])
     ).
 
-kind_name(dynamic, 'incremental dynamic').
-kind_name(table,   'incremental table').
-kind_name(dynamic_table, 'incremental table, dynamic').
+kind_name(idg,    dynamic,       'incremental dynamic').
+kind_name(idg,    table,         'incremental table').
+kind_name(idg,    dynamic_table, 'incremental table, dynamic').
+kind_name(tables, dynamic,       'dynamic').
+kind_name(tables, table,         'table').
+kind_name(tables, dynamic_table, 'table, dynamic').
+
+edge_width(Count, Width) :-
+    edge_total(Count, Total),
+    Width is min(6.0, 1.0 + log10(Total)).
+
+edge_tooltip(Count, Tooltip) :-
+    edge_total(Count, Total),
+    (   Total == 1
+    ->  What = edge
+    ;   What = edges
+    ),
+    (   Count = negative(Total, Negative)
+    ->  (   Negative == Total
+        ->  format(string(Tooltip), '~D ~w (negation)', [Total, What])
+        ;   format(string(Tooltip), '~D ~w, ~D due to negation',
+                   [Total, What, Negative])
+        )
+    ;   format(string(Tooltip), '~D ~w', [Total, What])
+    ).
 
 dot_edge(edge(From, To, Count), Names) :-
     memberchk(F-From, Names),
     memberchk(T-To, Names),
     (   ( From = more(_, _) ; To = more(_, _) )
     ->  Style = ', style=dashed, color="#909090"'
+    ;   Count = negative(_, _)
+    ->  Style = ', style=dashed, color="#c04040"'
     ;   Style = ''
     ),
-    Width is min(6.0, 1.0 + log10(Count)),
-    (   Count == 1
-    ->  What = edge
-    ;   What = edges
-    ),
-    format(string(Tooltip), '~D ~w', [Count, What]),
+    edge_width(Count, Width),
+    edge_tooltip(Count, Tooltip),
     format('  ~w -> ~w [penwidth=~2f, tooltip=~q~w];~n',
            [F, T, Width, Tooltip, Style]).
 
@@ -776,11 +847,11 @@ dot_edge(edge(From, To, Count), Names) :-
 %   Names.  Options are those of idg_dot/4.
 
 idg_graphicals(X, graph(Items, Edges), Names, Options) :-
-    option(focus(Focus), Options, none),
+    context(Options, Context),
     item_names(Items, 1, _, Names, []),
     send(X, clear, destroy),
     forall(member(Item, Items),
-           idg_item_graphical(Item, X, @nil, Names, Focus)),
+           idg_item_graphical(Item, X, @nil, Names, Context)),
     forall(member(Edge, Edges),
            idg_edge_graphical(Edge, X, Names)),
     send(X, lay_out, [rankdir='LR']).
@@ -800,11 +871,12 @@ idg_item_graphical(node(more(Dir, PI), Label, NPreds, NEdges, more),
     send(Shape, colour, '#909090'),
     finish_part(N, X, Cluster, Tooltip).
 idg_item_graphical(node(Id, Label, Count, Invalid, Kind), X, Cluster,
-                   Names, Focus) :-
+                   Names, Context) :-
     memberchk(Name-Id, Names),
     kind_shape(Kind, ShapeName),
-    counted_nodes(Count, Invalid, Counts),
-    node_tooltip(Id, Kind, Counts, Focus, Tooltip),
+    Context = context(_, Type),
+    counted_nodes(Type, Count, Invalid, Counts),
+    node_tooltip(Id, Kind, Counts, Context, Tooltip),
     (   Kind == dynamic_table
     ->  LabelFont = italic
     ;   LabelFont = normal
@@ -823,27 +895,30 @@ idg_item_graphical(node(Id, Label, Count, Invalid, Kind), X, Cluster,
     new(N, graphviz_node(Name)),
     send(N, outline, ShapeName, T),
     (   Invalid > 0
-    ->  send(N?outline, fill, '#f4b6b6'),
+    ->  mark_fill(Type, Fill),
+        send(N?outline, fill, Fill),
         send(L1, colour, black),        % also if the theme is dark
         send(L2, colour, black)
     ;   true
     ),
     finish_part(N, X, Cluster, Tooltip).
 idg_item_graphical(cluster(Id, Label, Count, Invalid, Children), X,
-                   Cluster, Names, Focus) :-
+                   Cluster, Names, Context) :-
     memberchk(Name-Id, Names),
-    counted_nodes(Count, Invalid, Counts),
+    Context = context(_, Type),
+    counted_nodes(Type, Count, Invalid, Counts),
     cluster_tooltip(Id, Counts, Tooltip),
     format(string(Text), '~w\n~w', [Label, Counts]),
     new(C, graphviz_cluster(Name, text(Text, center, normal))),
     send(C, frame_radius, 6),
     (   Invalid > 0
-    ->  send(C, frame_colour, '#c04040')
+    ->  mark_frame(Type, Colour),
+        send(C, frame_colour, Colour)
     ;   send(C, frame_colour, '#909090')
     ),
     finish_part(C, X, Cluster, Tooltip),
     forall(member(Item, Children),
-           idg_item_graphical(Item, X, C, Names, Focus)).
+           idg_item_graphical(Item, X, C, Names, Context)).
 
 %!  show_idg(+Figure, +Graph, -Names, +Options) is det.
 %
@@ -865,17 +940,16 @@ finish_part(Part, X, Cluster, Tooltip) :-
 idg_edge_graphical(edge(From, To, Count), X, Names) :-
     memberchk(F-From, Names),
     memberchk(T-To, Names),
-    Width is min(6.0, 1.0 + log10(Count)),
-    (   Count == 1
-    ->  What = edge
-    ;   What = edges
-    ),
-    format(string(Tooltip), '~D ~w', [Count, What]),
+    edge_width(Count, Width),
+    edge_tooltip(Count, Tooltip),
     new(E, graphviz_edge(F, T, @nil, [arrowsize=0.6, penwidth=Width])),
     send(E, line_width, Width),
     (   ( From = more(_, _) ; To = more(_, _) )
     ->  send(E, line_texture, dashed),
         send(E, line_colour, '#909090')
+    ;   Count = negative(_, _)
+    ->  send(E, line_texture, dashed),
+        send(E, line_colour, '#c04040')
     ;   true
     ),
     send(E, help_message, tag, string('%s', Tooltip)),
@@ -904,7 +978,8 @@ result that arrives after a newer refresh started is dropped.
 class_variable(pane_icon, name*, 'ide/tools/idg.svg',
                "Image shown on my tab").
 
-variable(thread,     any*,     get, "Thread whose IDG is shown").
+variable(thread,     any*,     get, "Thread whose IDG is shown or a graph of tables").
+variable(tables,     name*,    get, "Graph of tables that can be selected").
 variable(graph,      prolog,   get, "idg(Nodes, Edges) per predicate").
 variable(predicate,  prolog,   get, "Current predicate or `none`").
 variable(generation, int := 0, get, "Number of the last refresh started").
@@ -925,6 +1000,19 @@ initialise(V) :->
     keep_column_width(B),
     send(V, update_threads),
     send(V, refresh).
+
+unlink(V) :->
+    send(V, tables, @nil),
+    send_super(V, unlink).
+
+tables(V, Tables:name*) :->
+    "Graph of tables to show instead of the IDG of a thread"::
+    get(V, tables, Old),
+    (   ( Old == @nil ; Old == Tables )
+    ->  true
+    ;   table_graph_delete(Old)
+    ),
+    send(V, slot, tables, Tables).
 
 pane_label(_V, Label:name) :<-
     "What my tab is called"::
@@ -963,8 +1051,17 @@ update_threads(V) :->
     "Fill the thread menu"::
     get(V, thread_menu, Menu),
     send(Menu, clear),
-    idg_threads(Threads),
-    forall(member(T-N, Threads),
+    idg_threads(Threads0),
+    get(V, tables, Tables),
+    (   table_graph(Tables, _, _, Count)
+    ->  format(atom(TItem), 'tables (~D)', [Count]),
+        send(Menu, append, menu_item(Tables, @default, TItem)),
+        Threads = [Tables-Count|Threads0],
+        Initial = Tables
+    ;   Threads = Threads0,
+        Initial = none
+    ),
+    forall(member(T-N, Threads0),
            ( format(atom(Label), '~w (~D)', [T, N]),
              send(Menu, append, menu_item(T, @default, Label))
            )),
@@ -972,6 +1069,9 @@ update_threads(V) :->
         Current \== @nil,
         memberchk(Current-_, Threads)
     ->  send(Menu, selection, Current)
+    ;   Initial \== none
+    ->  send(V, slot, thread, Initial),
+        send(Menu, selection, Initial)
     ;   Threads \== []
     ->  sort(2, @>=, Threads, [Busiest-_|_]),
         send(V, slot, thread, Busiest),
@@ -989,7 +1089,11 @@ thread(V, Thread:any) :->
     send(V, refresh).
 
 show_predicate(V, Thread:prolog, PI:prolog) :->
-    "Show the IDG of Thread around PI"::
+    "Show the IDG of Thread or a graph of tables around PI"::
+    (   is_table_graph(Thread)
+    ->  send(V, tables, Thread)
+    ;   true
+    ),
     send(V, thread, Thread),
     send(V, slot, predicate, PI),       % ->loaded shows it
     get(V, focus_window, W),
@@ -1011,7 +1115,7 @@ refresh(V) :->
     send(V?overview, recompute).
 
 read_idg(V, Gen, Thread) :-
-    catch('$idg_predicate_edges'(Thread, Nodes, Edges), E, true),
+    catch(predicate_edges(Thread, Nodes, Edges), E, true),
     (   var(E)
     ->  in_pce_thread(viewer_send(V, loaded(Gen, idg(Nodes, Edges))))
     ;   in_pce_thread(print_message(error, E))
@@ -1033,10 +1137,19 @@ loaded(V, Gen:int, Graph:prolog) :->
     "The IDG per predicate of refresh Gen arrived"::
     (   get(V, generation, Gen)
     ->  send(V, slot, graph, Graph),
-        send(V?browser, fill, Graph),
+        get(V, type, Type),
+        send(V?browser, fill, Graph, Type),
         Graph = idg(Nodes, _),
         length(Nodes, Count),
-        send(V, report, status, '%d predicates', Count),
+        get(V, thread, Thread),
+        (   table_graph_status(Thread, Status)
+        ->  send(V, report, warning, '%s', Status)
+        ;   table_graph(Thread, _, Goal, _)
+        ->  tables_goal_text(Goal, Text),
+            send(V, report, status, '%d predicates for the tables of %s',
+                 Count, Text)
+        ;   send(V, report, status, '%d predicates', Count)
+        ),
         get(V, predicate, Current),
         (   Current \== none,
             memberchk(node(Current, _, _), Nodes)
@@ -1073,7 +1186,41 @@ limits(V, Limits:prolog) :<-
 class_value(V, Name, Value) :-
     get(V, class_variable_value, Name, Value).
 
+type(V, Type:{idg,tables}) :<-
+    "What kind of graph we show"::
+    get(V, thread, Thread),
+    graph_type(Thread, Type).
+
+%   Calls to dynamic predicates are only in the variant table if they are
+%   incremental.  The goals of a graph of tables may use private and shared
+%   tables.
+
+variants_thread(V, Spec:prolog, Thread:any) :<-
+    "Thread that has the variants for Spec"::
+    get(V, thread, Thread0),
+    (   table_graph(Thread0, Owner, _, _)
+    ->  spec_pi(Spec, M:Name/Arity),
+        functor(Head, Name, Arity),
+        predicate_property(M:Head, tabled),
+        (   predicate_property(M:Head, tabled(shared))
+        ->  Thread = shared
+        ;   Thread = Owner
+        )
+    ;   Thread = Thread0
+    ).
+
 :- pce_end_class(prolog_idg_viewer).
+
+%   tables_goal_text(+Goal, -Text)
+
+tables_goal_text(_:Goal, Text) :-
+    variant_text(Goal, Text0),
+    (   string_length(Text0, Len),
+        Len > 60
+    ->  sub_string(Text0, 0, 59, _, Start),
+        string_concat(Start, "\u2026", Text)
+    ;   Text = Text0
+    ).
 
 %   keep_column_width(+Browser)
 %
@@ -1180,6 +1327,9 @@ initialise(B) :->
     send(B, style, invalid, style(colour := red)),
     send(B, style, dynamic, style(font := Italic)),
     send(B, style, invalid_dynamic, style(colour := red, font := Italic)),
+    send(B, style, undefined, style(colour := ui_warning)),
+    send(B, style, undefined_dynamic,
+         style(colour := ui_warning, font := Italic)),
     send(B, select_message, message(B, selected, @arg1)).
 
 resize(B) :->
@@ -1203,14 +1353,14 @@ count_width(B, ColW) :-
     ;   get(B?font, width, '000,000', ColW)
     ).
 
-fill(B, Graph:prolog) :->
+fill(B, Graph:prolog, Type:[{idg,tables}]) :->
     "Show the predicates of Graph"::
     Graph = idg(Nodes, _),
     get(B, all_items, All),
     send(All, clear),
     sort(2, @>=, Nodes, Sorted),
     forall(member(node(PI, C, I), Sorted),
-           send(All, append, idg_dict_item(PI, C, I))),
+           send(All, append, idg_dict_item(PI, C, I, Type))),
     send(B, show_items),
     send(B, fit_width).
 
@@ -1332,7 +1482,8 @@ variable(predicate, prolog, get, "Predicate indicator").
 variable(name,      name,   get, "Name shown without the count").
 variable(count,     int,    get, "Number of nodes").
 
-initialise(DI, PI:prolog, Count:int, Invalid:int) :->
+initialise(DI, PI:prolog, Count:int, Invalid:int, Type0:[{idg,tables}]) :->
+    default(Type0, idg, Type),
     format(atom(Key), '~q', [PI]),
     pi_label(PI, Name),
     format(atom(Label), '~w\t~D', [Name, Count]),
@@ -1341,26 +1492,33 @@ initialise(DI, PI:prolog, Count:int, Invalid:int) :->
     send(DI, slot, name, Name),
     send(DI, slot, count, Count),
     pi_kind(PI, Kind),
-    item_style(Kind, Invalid, Style),
+    item_style(Type, Kind, Invalid, Style),
     send(DI, style, Style),
-    counted_nodes(Count, Invalid, Counts),
-    kind_name(Kind, KindName),
+    counted_nodes(Type, Count, Invalid, Counts),
+    kind_name(Type, Kind, KindName),
     format(string(Tip), '~q (~w): ~w', [PI, KindName, Counts]),
     send(DI, help_message, tag, Tip).
 
 :- pce_end_class(idg_dict_item).
 
-%   item_style(+Kind, +Invalid, -Style)
+%   item_style(+Type, +Kind, +Marked, -Style)
 %
-%   Incremental dynamic predicates, also if they are tabled, are in
-%   italics, predicates with invalid nodes in red.
+%   Dynamic predicates, also if they are tabled, are in italics, predicates
+%   with invalid nodes in red and those with undefined answers in the colour
+%   of a warning.
 
-item_style(table,     0, @default) :- !.
-item_style(table,     _, invalid).
-item_style((dynamic), 0, dynamic) :- !.
-item_style((dynamic), _, invalid_dynamic).
-item_style(dynamic_table, Invalid, Style) :-
-    item_style((dynamic), Invalid, Style).
+item_style(_, table, 0, Style) =>
+    Style = @default.
+item_style(_, _, 0, Style) =>
+    Style = (dynamic).
+item_style(idg, table, _, Style) =>
+    Style = invalid.
+item_style(idg, _, _, Style) =>
+    Style = invalid_dynamic.
+item_style(tables, table, _, Style) =>
+    Style = undefined.
+item_style(tables, _, _, Style) =>
+    Style = undefined_dynamic.
 
 %   italic_font(+Window, -Font)
 %
@@ -1516,7 +1674,9 @@ graph_pred(Nodes, PI) :-
 render(W, Graph:prolog, PI:prolog) :->
     "Lay out and show Graph with PI as focus"::
     get(W, xdot, X),
-    show_idg(X, Graph, Names, [focus(PI)]),
+    viewer(W, V),
+    get(V, type, Type),
+    show_idg(X, Graph, Names, [focus(PI), type(Type)]),
     send(W, slot, names, Names),
     (   memberchk(Name-pred(PI), Names),
         \+ sub_atom(Name, 0, _, _, cluster_)
@@ -1714,14 +1874,16 @@ edit(W, Node:xdot_node) :->
 
 can_show_variants(W, Node:xdot_node) :->
     get(W, node_id, Node, Id),
-    variants_spec(Id, _).
+    variants_spec(Id, Spec),
+    viewer(W, V),
+    get(V, variants_thread, Spec, _).
 
 show_variants(W, Node:xdot_node) :->
     "Browse the variants of the predicate or call pattern"::
     get(W, node_id, Node, Id),
     variants_spec(Id, Spec),
     viewer(W, V),
-    get(V, thread, Thread),
+    get(V, variants_thread, Spec, Thread),
     idg_show_variants(Thread, Spec).
 
 :- pce_end_class(idg_focus).
@@ -1824,7 +1986,9 @@ show_graph(W, Gen:int, Graph:prolog) :->
     (   get(W, generation, Gen)
     ->  busy(W, @off),
         get(W, xdot, X),
-        show_idg(X, Graph, Names, []),
+        viewer(W, V),
+        get(V, type, Type),
+        show_idg(X, Graph, Names, [type(Type)]),
         send(W, slot, names, Names),
         send(W, star_predicate),
         send(W, transition)
@@ -2025,14 +2189,16 @@ edit(W, Node:xdot_node) :->
 
 can_show_variants(W, Node:xdot_node) :->
     get(W, node_id, Node, Id),
-    variants_spec(Id, _).
+    variants_spec(Id, Spec),
+    viewer(W, V),
+    get(V, variants_thread, Spec, _).
 
 show_variants(W, Node:xdot_node) :->
     "Browse the variants of the predicate or call pattern"::
     get(W, node_id, Node, Id),
     variants_spec(Id, Spec),
     viewer(W, V),
-    get(V, thread, Thread),
+    get(V, variants_thread, Spec, Thread),
     idg_show_variants(Thread, Spec).
 
 :- pce_end_class(idg_overview).
