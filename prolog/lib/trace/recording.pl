@@ -1590,24 +1590,25 @@ show_matches(Result, T) :-
            ( remember_goal(Goal, T),
              show_goal(Goal.path, T)
            )),
-    findall(Path, ( member(Goal, Result.goals),
-                    get_dict(match, Goal, true),
-                    Path = Goal.path
-                  ), Paths),
-    length(Paths, Count),
+    findall(Goal, ( member(Goal, Result.goals),
+                    get_dict(match, Goal, true)
+                  ), Goals),
+    length(Goals, Count),
     send(T, slot, matches, Count),
-    forall(member(Path, Paths), show_match(Path, T)).
+    forall(member(Goal, Goals), show_match(Goal.path, Goal, T)).
 
-show_match(Path, T) :-
+show_match(Path, Description, T) :-
     show_goal(Path, T),
     get(T, node, Path, Node),
-    mark_match(Node, T).
+    mark_match(Node, Description, T).
 
-mark_match(Node, T) :-
+mark_match(Node, Description, T) :-
     get(T, applied, filter(Text, _, _)),
     get(Node?image, label_text, Label),
     (   dd_query_prefix(Text, _, _)
     ->  send(Label, match, @default)
+    ;   get_dict(hidden_match, Description, Hidden)
+    ->  send(Label, match, Text, Hidden)
     ;   send(Label, match, Text)
     ).
 
@@ -1655,12 +1656,13 @@ show_tables(Tables, T) :-
            ;   assertz(open_table(T, Path))
            )),
     (   is_filtered(T)
-    ->  findall(Path, ( tabled_goal(T, _, Path, Goal),
-                        is_match(Path, Goal, T)
-                      ), Paths),
-        length(Paths, Count),
+    ->  findall(Path-Goal,
+                ( tabled_goal(T, _, Path, Goal),
+                  is_match(Path, Goal, T)
+                ), Goals),
+        length(Goals, Count),
         send(T, slot, matches, Count),
-        forall(member(Path, Paths), show_table_match(Path, T))
+        forall(member(Path-Goal, Goals), show_table_match(Path, Goal, T))
     ;   send(T, slot, matches, 0),
         forall(member(Path, Tables.opened), show_tables_below(Path, T))
     ).
@@ -1672,10 +1674,10 @@ remember_table(Goal, T) :-
     ;   assertz(tabled_goal(T, Goal.parent, Path, Goal))
     ).
 
-show_table_match(Path, T) :-
+show_table_match(Path, Description, T) :-
     show_table(Path, T),
     get(T, node, Path, Node),
-    mark_match(Node, T).
+    mark_match(Node, Description, T).
 
 show_tables_below(Parent, T) :-
     findall(Path, tabled_goal(T, Parent, Path, _), Paths),
@@ -1864,7 +1866,7 @@ show_any_goal(Description, T) :-
                  child_path(Path, Child.step, ChildPath),
                  is_match(ChildPath, Child, T)
                ),
-               show_match(ChildPath, T))
+               show_match(ChildPath, Child, T))
     ;   show_children(Path, T)
     ),
     send(T, slot, expand, @nil),

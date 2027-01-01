@@ -65,6 +65,10 @@ num(1).
 num(2).
 big(X) :- num(X), X > 2.
 
+haystack :- hay(f(g(h(i(j(k(l(needle))))))), [f(g(h(i(j(k(l(straw)))))))]),
+            hay(needle, x).
+hay(_, _).
+
 %   Failure driven loop
 
 driver :- driver2.
@@ -1112,6 +1116,27 @@ test(goal_text_match, [ Matches == ['b(X, c','foo(x)',a] ]) :-
     maplist(matched,
             ["a(b(X, c))"-"b(X,c", "m:foo(x)"-"m:f", "a&b"-"a"],
             Matches).
+test(goal_text_match_hidden, [ Text-All == '\u2026'-'goal(f(g(h(i(\u2026)))))' ]) :-
+    goal_text(["goal(f(g(h(i(\u2026)))))"], GT),
+    send(GT, match, "xyz", chain(13)),
+    marked(GT, 'background="ui_isearch_background"', Text),
+    send(GT, match, "xyz"),
+    marked(GT, 'background="ui_isearch_background"', All).
+
+%   The text we search for is not visible because the goal is abbreviated.
+
+test(filter_hidden, Marked == ['\u2026',needle]) :-
+    browse(haystack, filter_hidden(Marked), _).
+
+filter_hidden(Marked, View) :-
+    type_filter(View, "needle"),
+    get(View, member, stack, Tree),
+    findall(Text, ( member(Path, ['1','2']),
+                    get(Tree, node, Path, Node),
+                    get(Node?image, label_text, Label),
+                    marked(Label, 'background="ui_isearch_background"', Text)
+                  ), Marked).
+
 test(goal_text_selected, [ On-Text-Colours == @on-'1 > 2  (failed)'-1 ]) :-
     goal_text(["1 > 2", @default, "failed", @on], GT),
     send(GT, selected, @on),

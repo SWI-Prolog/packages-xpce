@@ -35,7 +35,8 @@
 :- module(goal_text, []).
 :- use_module(library(pce)).
 :- use_module(library(help_message)).
-:- autoload(library(lists), [member/2, nth0/3]).
+:- autoload(library(lists), [append/3, member/2, nth0/3]).
+:- autoload(library(pce_util), [chain_list/2]).
 :- autoload(library(pairs), [pairs_keys_values/3]).
 :- autoload(library(pce_theme), [syntax_colour_name/3]).
 :- autoload(term_markup,
@@ -62,6 +63,7 @@ variable(remark,   string*,     get, "Text to show after the goal").
 variable(warning,  bool := @off, get, "Show <-remark as a warning").
 variable(match,    [char_array]*, get,
          "Highlight this text or, if @default, the entire goal").
+variable(hidden,   chain*,  get, "Offsets of ellipses that hide a match").
 variable(inverted, bool := @off, get, "I am the selected node of the tree").
 
 initialise(GT, Goal:goal=string, Prefix:prefix=[string]*,
@@ -76,9 +78,11 @@ initialise(GT, Goal:goal=string, Prefix:prefix=[string]*,
     send(GT, slot, warning, TheWarning),
     send(GT, update).
 
-match(GT, Text:[char_array]*) :->
+match(GT, Text:[char_array]*, Hidden:hidden=[chain]*) :->
     "Highlight Text, ignoring white space and, without upper case, case"::
     send(GT, slot, match, Text),
+    default(Hidden, @nil, TheHidden),
+    send(GT, slot, hidden, TheHidden),
     send(GT, update).
 
 %       Class toc_image uses these to show the selected node.  We do not use
@@ -112,12 +116,15 @@ update(GT) :->
     (   get(GT, match, Match),
         Match \== @nil
     ->  (   Match == @default
-        ->  MB = Start,
-            string_length(Goal, ME)
+        ->  string_length(Goal, End),
+            Places = [Start-End]
         ;   get(Match, value, MatchText),
-            match_range(Goal, MatchText, Start, MB, ME)
+            get(GT, hidden, Hidden),
+            match_places(Goal, MatchText, Start, Hidden, Places)
         ),
-        Ranges = [range(MB,ME,[background(ui_isearch_background)])|Ranges0]
+        findall(range(MB,ME,[background(ui_isearch_background)]),
+                member(MB-ME, Places), MatchRanges),
+        append(MatchRanges, Ranges0, Ranges)
     ;   Ranges = Ranges0
     ),
     (   get(GT, inverted, @on)          % use the colours of the selection
@@ -159,10 +166,34 @@ bold_range(Ranges, B, E) :-
     member(range(B,E,Attributes), Ranges),
     memberchk(bold, Attributes).
 
-%!  match_range(+Goal, +Text, +Start, -B, -E) is det.
+%!  match_places(+Goal, +Text, +Start, +Hidden, -Places) is det.
 %
-%   Find Text in Goal the way dd_find/3 does.   If the match is (also)
-%   in the module, this is the entire goal.
+%   Places is a list Begin-End of what to highlight if Goal matches Text.  As
+%   dd_find/3 searches the complete goal while Goal is abbreviated, Goal may
+%   not have Text.  Hidden is a chain with the offsets of the ellipses that
+%   hide Text or @nil.  If the match is in the module or we do not know where
+%   it is, this is the entire goal.
+
+match_places(Goal, Text, Start, Hidden, Places) :-
+    (   match_range(Goal, Text, Start, B, E)
+    ->  Visible = [B-E]
+    ;   Visible = []
+    ),
+    (   Hidden == @nil
+    ->  Offsets = []
+    ;   chain_list(Hidden, Offsets)
+    ),
+    findall(B1-E1, ( member(B1, Offsets), E1 is B1+1 ), Ellipses),
+    append(Visible, Ellipses, Places0),
+    (   Places0 == []
+    ->  string_length(Goal, End),
+        Places = [Start-End]
+    ;   Places = Places0
+    ).
+
+%   match_range(+Goal, +Text, +From, -B, -E) is semidet.
+%
+%   Find Text in Goal the way dd_find/3 does, starting at From.
 
 match_range(Goal, Text, Start, B, E) :-
     string_lower(Text, Lower),
@@ -182,8 +213,6 @@ match_range(Goal, Text, Start, B, E) :-
     Last is B0+Len-1,
     nth0(Last, Places, E0),
     E is E0+1.
-match_range(Goal, _, Start, Start, End) :-
-    string_length(Goal, End).
 
 no_space(Text, Codes, Places) :-
     string_codes(Text, All),
