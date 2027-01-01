@@ -975,7 +975,8 @@ update_threads(V) :->
         send(V, slot, thread, Busiest),
         send(Menu, selection, Busiest)
     ;   send(V, slot, thread, @nil)
-    ).
+    ),
+    send(Menu?device, fit_height).
 
 thread(V, Thread:any) :->
     "Show the IDG of another thread"::
@@ -1119,6 +1120,21 @@ initialise(D) :->
 
 resize(D) :->
     send(D, layout, D?visible?size).
+
+%   The thread menu has no height if there are no threads with an IDG when
+%   we are created.
+
+fit_height(D) :->
+    "Make me high enough for my items"::
+    send(D, resize),
+    get(D?bounding_box, bottom_side, Needed),
+    (   get(D, tile, Tile),
+        Tile \== @nil,
+        get(D?visible, height, Height),
+        Height < Needed
+    ->  send(Tile, height, Needed)
+    ;   true
+    ).
 
 thread(D, Thread:any) :->
     viewer(D, V),
