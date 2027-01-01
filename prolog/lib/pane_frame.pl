@@ -51,7 +51,7 @@
 :- use_module(library(tabbed_window), []).
 :- use_module(library(tab_frame), []).
 :- use_module(library(toolbar), []).
-:- use_module(library(lists), [member/2, max_list/2, nth1/3, last/2, append/3, append/2]).
+:- use_module(library(lists), [member/2, memberchk/2, max_list/2, nth1/3, last/2, append/3, append/2]).
 :- use_module(library(apply), [maplist/3, exclude/3, partition/4]).
 :- use_module(library(pairs), [map_list_to_pairs/3, pairs_values/2]).
 :- use_module(library(pane_layouts),
@@ -806,18 +806,76 @@ confirm_close(F) :->
     (   Ends == @off,
         List = [Pane]
     ->  pane_can_close(Pane)
-    ;   forall(member(P, List), pane_agrees(P)),
-        get(F?tabs?tabs, size, Count),
-        panes_close_warnings(List, Ends, Warnings),
-        (   Count =< 1,
-            Warnings == []
-        ->  true
-        ;   close_question(Ends, Count, Action, Question),
-            atomics_to_string([Question|Warnings], Text),
-            send(F, confirm_danger, Action, '%s', Text)
+    ;   get(F?tabs?tabs, size, Count),
+        (   Count > 1
+        ->  Always = true
+        ;   Always = false
         ),
-        forall(member(P, List), pane_close_confirmed(P, Ends))
+        close_question(Ends, Count, Question),
+        confirm_close_panes(F, List, Ends, Always, Question)
     ).
+
+%   confirm_close_panes(+Frame, +Panes, +Ends, +Always, +Question) is semidet.
+%
+%   Ask Question, adding what is lost by closing Panes.  If nothing is lost
+%   we only ask if Always is `true`.  If this ends the application (Ends is
+%   @on), this includes the unsaved documents of the application, which the
+%   user may save.  Succeeds after preparing the panes for being closed.
+%   Fails if the user cancels or saving fails.
+
+confirm_close_panes(F, Panes, Ends, Always, Question) :-
+    forall(member(P, Panes), pane_agrees(P)),
+    panes_close_warnings(Panes, Ends, Warnings),
+    unsaved_documents(F, Ends, Unsaved),
+    (   Always == false,
+        Warnings == [],
+        Unsaved == []
+    ->  true
+    ;   close_choices(Ends, Unsaved, Choices),
+        findall(Line,
+                ( member(Name, Unsaved),
+                  format(string(Line), '\n  \u2022 ~w: Unsaved changes', [Name])
+                ), UnsavedLines),
+        append([Question|Warnings], UnsavedLines, Lines),
+        atomics_to_string(Lines, Text),
+        choose_dialog(F, Text, Choices, @on, Choice),
+        handle_unsaved(Choice, F)
+    ),
+    forall(member(P, Panes), pane_close_confirmed(P, Ends)).
+
+close_choices(@off, _, [close_window-(@on)]).
+close_choices(@on, [], ['Quit Prolog'-(@on)]) :-
+    !.
+close_choices(@on, _, ['Save and quit'-(@off), 'Quit without saving'-(@on)]).
+
+%   unsaved_documents(+Frame, +Ends, -Names) is det.
+%
+%   Names of the documents for which the application of Frame would ask the
+%   user what to do when it ends.  An application that has documents defines
+%   <-unsaved_documents, ->save_documents and ->discard_documents.
+
+unsaved_documents(F, @on, Names) :-
+    get(F, application, App),
+    App \== @nil,
+    send(App, has_get_method, unsaved_documents),
+    !,
+    get(App, unsaved_documents, Chain),
+    chain_list(Chain, Names).
+unsaved_documents(_, _, []).
+
+handle_unsaved('Save and quit', F) :-
+    !,
+    get(F, application, App),
+    (   send(App, save_documents)
+    ->  true
+    ;   get(App?unsaved_documents, head, Name), % the one that failed
+        send(F, report, error, 'Could not save %s.  Nothing was closed', Name),
+        fail
+    ).
+handle_unsaved('Quit without saving', F) :-
+    !,
+    send(F?application, discard_documents).
+handle_unsaved(_, _).
 
 %   pane_agrees(+Pane) is semidet.
 %
@@ -835,13 +893,13 @@ pane_agrees(P) :-
 pane_agrees(P) :-
     pane_can_close(P).
 
-close_question(@on, Count, 'Quit Prolog', Question) :-
+close_question(@on, Count, Question) :-
     (   Count > 1
     ->  format(string(Question),
                'Closing this window with ~D tabs ends Prolog.', [Count])
     ;   Question = "Closing this window ends Prolog."
     ).
-close_question(@off, Count, close_window, Question) :-
+close_question(@off, Count, Question) :-
     (   Count > 1
     ->  format(string(Question), 'Close this window with ~D tabs?', [Count])
     ;   Question = "Close this window?"
@@ -912,27 +970,36 @@ keep_alive(F, Reply:bool) :<-
 confirm(F, Format:char_array, Args:any...) :->
     "Ask the user a yes/no question, centred on me"::
     String =.. [string, Format | Args],
-    confirm_dialog(F, ok, @off, String).
+    choose_dialog(F, String, [ok-(@off)], @off, _).
 
 confirm_danger(F, Action:name, Format:char_array, Args:any...) :->
     "Confirm a destructive action; Cancel is the default"::
     String =.. [string, Format | Args],
-    confirm_dialog(F, Action, @on, String).
+    choose_dialog(F, String, [Action-(@on)], @on, _).
 
-confirm_dialog(F, Action, Danger, String) :-
+%   choose_dialog(+Frame, +Message, +Actions, +Careful, -Action) is semidet.
+%
+%   Ask the user to choose from Actions, a list Action-Danger.  Fails if the
+%   user cancels, which is the default if Careful is @on.
+
+choose_dialog(F, String, Actions, Careful, Action) :-
     new(D, dialog('Confirm action')),
     send(D, append, label(message, String)),
-    send(D, append, new(Do, button(Action, message(D, return, ok)))),
-    send(D, append, new(Cancel, button(cancel, message(D, return, cancel)))),
-    (   Danger == @on
-    ->  send(Do, danger, @on),
-        send(Cancel, default_button, @on)
+    forall(member(Name-Danger, Actions),
+           ( send(D, append,
+                  new(Do, button(Name, message(D, return, Name)))),
+             send(Do, danger, Danger)
+           )),
+    send(D, append, new(Cancel, button(cancel, message(D, return, @nil)))),
+    (   Careful == @on
+    ->  send(Cancel, default_button, @on)
     ;   true
     ),
     send(D, modal, transient),
     get(D, confirm_centered, F, Rval),
     send(D, destroy),
-    Rval == ok.
+    memberchk(Rval-_, Actions),
+    Action = Rval.
 
                  /*******************************
                  *           THE HOOK           *
@@ -2462,28 +2529,23 @@ close_tab(Tab) :->
     "Close my panes, which takes me with them"::
     (   get(Tab, frame, Frame),
         Frame \== @nil
-    ->  (   closing_ends_application(Frame, Tab),
-            get(Tab, label, Label),
-            \+ send(Frame, confirm_danger, close_tab,
-                    'Closing tab "%s" ends the application.\nClose it anyway?',
-                    Label)
-        ->  true
+    ->  get(Tab, windows, Chain),
+        chain_list(Chain, Panes),
+        (   panes_end_application(Frame, Panes)
+        ->  get(Tab, label, Label),
+            format(string(Question), 'Closing tab "~w" ends Prolog.', [Label]),
+            (   confirm_close_panes(Frame, Panes, @on, true, Question)
+            ->  pane_frame_closed_tab(Frame),
+                ignore(send(Frame, arranged)),
+                forall(member(P, Panes), close_pane(P))
+            ;   true
+            )
         ;   pane_frame_closed_tab(Frame),
             ignore(send(Frame, arranged)), % closing a tab by hand arranges too
             send(Tab, close)
         )
     ;   send(Tab, close)
     ).
-
-%   closing_ends_application(+Frame, +Tab) is semidet.
-%
-%   True when the application of Frame says that closing the panes of
-%   Tab ends it.
-
-closing_ends_application(Frame, Tab) :-
-    get(Tab, windows, Panes),
-    chain_list(Panes, List),
-    panes_end_application(Frame, List).
 
 %   panes_end_application(+Frame, +Panes) is semidet.
 %

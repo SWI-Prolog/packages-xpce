@@ -62,6 +62,7 @@ see the value you chose rather than the one shipped.
 
 :- use_module(library(pce)).
 :- use_module(library(plunit)).
+:- use_module(close_frame_util).
 :- use_module(library(pane_frame)).
 :- use_module(library(pce_util), [chain_list/2, member_chain/2]).
 :- use_module(library(lists), [member/2, reverse/2, append/2]).
@@ -301,31 +302,6 @@ losing_frame(F) :-
              send(P, kind, alpha),
              send(F, append_pane, P, Name)
            )).
-
-%!  close_frame(+Frame, +Answer, -Questions) is det.
-%
-%   Close Frame as the window manager does, pressing the button Answer in
-%   each dialog that is shown.  Questions are the texts of the dialogs.
-
-:- dynamic question/1.
-
-close_frame(F, Answer, Questions) :-
-    retractall(question(_)),
-    new(T, timer(0.1, message(@prolog, press_in_confirm, Answer))),
-    send(T, start),
-    send(F, close),
-    send(T, stop),
-    free(T),
-    findall(Q, retract(question(Q)), Questions).
-
-press_in_confirm(Answer) :-
-    get(@display?frames, find, @arg1?label == 'Confirm action', Fr),
-    get(Fr, member, dialog, D),
-    get(D, member, Answer, Button),
-    get(D, member, message, Label),
-    get(Label?selection, value, Question),
-    assertz(question(Question)),
-    send(Button, execute).
 
 %!  menus(+Frame, -Menus:list) is det.
 %

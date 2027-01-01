@@ -63,6 +63,7 @@ Run with:
 :- use_module(library(pce)).
 :- initialization(remove_sandbox_at_exit, now).
 :- use_module(library(plunit)).
+:- use_module(close_frame_util).
 :- use_module(library(epilog)).
 :- use_module(library(swi_ide)).
 :- use_module(library(pane_frame), [open_pane_frame/3]).
@@ -79,6 +80,7 @@ Run with:
 test_mixed_panes :-
     run_tests([ mixed_panes,
                 mixed_panes_term,
+                mixed_panes_unsaved,
                 mixed_panes_emacs_tools
               ]).
 
@@ -91,6 +93,13 @@ emacs :-
     ;   set_prolog_flag(emacs_server, false),
         start_emacs
     ).
+
+no_frames :-
+    get(@prolog_ide, members, Members),
+    forall(( member_chain(F, Members),
+             send(F, instance_of, pane_frame)
+           ),
+           send(F, destroy)).
 
 %!  classes(+Frame, -Classes) is det.
 
@@ -192,14 +201,6 @@ text_buffer(P, TB:text_buffer) :<-
 
 
 :- begin_tests(mixed_panes).
-
-no_frames :-
-    get(@prolog_ide, members, Members),
-    forall(( member_chain(F, Members),
-             send(F, instance_of, pane_frame)
-           ),
-           send(F, destroy)).
-
 test(an_epilog_window_takes_an_editor, Classes == [epilog_window, emacs_pane]) :-
     emacs,
     epilog_frame(@default, @default, @default, @off, @default, F),
@@ -996,6 +997,113 @@ test(nor_with_a_terminal_in_another_window, fail) :-
 
 :- end_tests(mixed_panes).
 
+
+%       If closing the window ends Prolog, the question includes what to do
+%       with the editors that are not saved.
+
+:- begin_tests(mixed_panes_unsaved).
+
+test(cancel, [ Questions-Alive-Saved == [Text]-true-false,
+       cleanup(forget_changes) ]) :-
+    unsaved(F, File),
+    when_idle(close_frame(F, cancel, Questions)),
+    unsaved_text('Closing this window with 2 tabs ends Prolog.', File, Text),
+    alive(F, Alive),
+    saved(File, Saved).
+test(save, [ Asked-Alive-Saved-Unsaved == 1-false-true-0,
+       cleanup(forget_changes) ]) :-
+    unsaved(F, File),
+    when_idle(close_frame(F, 'Save and quit', Questions)),
+    length(Questions, Asked),
+    alive(F, Alive),
+    saved(File, Saved),
+    get(@emacs?unsaved_buffers, size, Unsaved).
+test(discard, [ Asked-Alive-Saved-Discards == 1-false-false-[true,false],
+       cleanup(forget_changes) ]) :-
+    unsaved(F, File),
+    when_idle(close_frame(F, 'Quit without saving', Questions)),
+    length(Questions, Asked),
+    alive(F, Alive),
+    saved(File, Saved),
+    discards(D1),                       % halt does not ask
+    discards(D2),                       % unless it was cancelled
+    Discards = [D1,D2].
+test(cannot_save, [ Alive-Unsaved == true-1,
+       cleanup(forget_changes) ]) :-
+    unsaved(F, File),
+    get(@emacs?unsaved_buffers, head, B),
+    directory_file_path(File, no_dir, Bad),
+    send(B, slot, file, file(Bad)),
+    when_idle(close_frame(F, 'Save and quit', _)),
+    alive(F, Alive),
+    get(@emacs?unsaved_buffers, size, Unsaved).
+test(not_the_end, [ Questions == ['Close this window with 2 tabs?'],
+       cleanup(forget_changes) ]) :-
+    unsaved(F, _File),
+    close_frame(F, cancel, Questions).
+test(tab, [ Questions-Alive == [Text]-true,
+       cleanup(forget_changes) ]) :-
+    unsaved(F, File, @on),
+    get(F, tab, Tab),
+    when_idle(close_and_answer(message(Tab, close_tab), cancel, Questions)),
+    get(Tab, label, Label),
+    format(atom(Question), 'Closing tab "~w" ends Prolog.', [Label]),
+    unsaved_text(Question, File, Text),
+    alive(F, Alive).
+
+%   unsaved(-Frame, -File) is det.
+%
+%   Frame has a terminal and an editor with unsaved changes to File.
+
+unsaved(F, File) :-
+    unsaved(F, File, @off).
+
+unsaved(F, File, Split) :-
+    no_frames,
+    emacs,
+    forget_changes,
+    epilog_frame(@default, @default, @default, @off, @default, F),
+    source_of_our_own(File),
+    new(B, emacs_buffer(File)),
+    send(@prolog_ide, new_editor, F, Split),
+    editor(F, V),
+    send(V, text_buffer, B),
+    send(B, insert, 0, '% changed\n').
+
+%   Without this, halt asks what to do.
+
+forget_changes :-
+    send(@emacs?unsaved_buffers, for_all, message(@arg1, modified, @off)).
+
+unsaved_text(Question, File, Text) :-
+    file_base_name(File, Base),
+    format(atom(Text), '~w\n  \u2022 ~w: Unsaved changes', [Question, Base]).
+
+alive(F, Alive) :-
+    (   object(F) -> Alive = true ; Alive = false ).
+
+saved(File, Saved) :-
+    read_file_to_string(File, String, []),
+    (   sub_string(String, _, _, _, changed)
+    ->  Saved = true
+    ;   Saved = false
+    ).
+
+discards(Discards) :-
+    (   send(@emacs, discards_unsaved_buffers)
+    ->  Discards = true
+    ;   Discards = false
+    ).
+
+:- meta_predicate when_idle(0).
+
+when_idle(Goal) :-
+    setup_call_cleanup(
+        send(@prolog_ide, exit_when_idle, @on),
+        Goal,
+        send(@prolog_ide, exit_when_idle, @off)).
+
+:- end_tests(mixed_panes_unsaved).
 
                  /*******************************
                  *          PANE TERM           *
