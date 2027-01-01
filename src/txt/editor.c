@@ -391,6 +391,7 @@ textBufferEditor(Editor e, TextBuffer tb)
 
     send(tb, NAME_attach, e, EAV);
 
+    startTextImage(ti, ZERO, ZERO);	/* old start may be after the end */
     ChangedEntireTextImage(ti);
     requestComputeGraphical(e, DEFAULT);
   }

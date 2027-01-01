@@ -104,6 +104,29 @@ test(the_pixels_of_a_window_are_something_else) :-
     catch(get(V, image, Pixels), _, Pixels = none),
     Pixels \== Text.                    % <-image is not the text image
 
+%   Showing another text starts at its start.  It used to keep the scroll
+%   position of the old text.  If that was after the end of the new text,
+%   scrolling to the caret failed and moved the caret instead.
+
+test(another_text_starts_at_its_start, [First-Caret == 1-Pos]) :-
+    new(E, editor),
+    numbered_lines(500, Long),
+    numbered_lines(45, Short),
+    send(E, text_buffer, Long),
+    send(E, caret, 4000),
+    send(E, normalise, 4000, 4000),
+    send(E, text_buffer, Short),
+    get(E, first, First),
+    get(Short, scan, 0, line, 33, start, Pos),
+    send(E, caret, Pos),
+    send(E, normalise, Pos, Pos),
+    get(E, caret, Caret).
+
+numbered_lines(Count, TB) :-
+    new(TB, text_buffer),
+    forall(between(1, Count, I),
+           send(TB, append, string('line %d\n', I))).
+
 %   Centering a position beyond the end of the text shows the end.  It
 %   used to fill the screen map with the entire text, raising "More than
 %   500 lines???" and crashing on large texts.
