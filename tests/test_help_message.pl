@@ -177,6 +177,32 @@ test(graphical_message,
     truth(object(Tip), Alive),
     free(B),
     free(Tip).
+test(graphical_colours,
+     [ [BG1,FG1,Border1,BG2,FG2] == [yellow,red,red,BG0,FG0] ]) :-
+    W = @help_message_window,
+    get(W, member, feedback, L),
+    send(W, show_message, L, string('Plain')),
+    colours(W, BG0, FG0),
+    new(Tip, figure),
+    send(Tip, background, yellow),
+    send(Tip, colour, red),
+    send(Tip, display, text('Coloured')),
+    send(W, show_message, L, Tip),
+    colours(W, BG1, FG1),
+    get(W?frame?tile?border_colour, name, Border1),
+    send(W, show_message, L, string('Plain')),
+    colours(W, BG2, FG2),
+    free(Tip).
+test(graphical_margin, [X-Y == 5-2]) :-       % as the gap of the window
+    W = @help_message_window,
+    get(W, member, feedback, L),
+    new(Tip, figure),
+    send(Tip, border, 3),
+    send(Tip, display, text('Centred')),
+    send(W, show_message, L, Tip),
+    get(Tip, area, area(X, Y, _, _)),
+    send(W, show_message, L, string('Plain')),
+    free(Tip).
 test(graphical_balloon, [ condition(combo_boxes),
                           [Shown, Fits] == [Tip, true] ]) :-
     new(D, dialog),
@@ -193,6 +219,10 @@ test(graphical_balloon, [ condition(combo_boxes),
     send(@help_message_window, hide),
     send(D?frame, destroy),
     free(Tip).
+
+colours(W, Background, Colour) :-
+    get(W?background, name, Background),
+    get(W?colour, name, Colour).
 
 %   A cycle menu shows the selected item
 
