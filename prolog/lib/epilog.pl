@@ -2513,13 +2513,36 @@ handles_prefix(_T, _Key:name) :->
 
 can_close(T, Ask:[bool]) :->
     "Succeed if nothing is lost by closing me; unless Ask is @off, ask"::
-    get(T, terminal, PT),
-    (   capturing(PT, _, _),
-        \+ closing_ends_application(T)
-    ->  ask_close(T, Ask, 'This console shows the messages of Prolog')
-    ;   terminal_busy(PT, Why)
+    (   closing_ends_application(T)
+    ->  Ends = @on
+    ;   Ends = @off
+    ),
+    (   close_warning(T, Ends, Why)
     ->  ask_close(T, Ask, Why)
     ;   true
+    ).
+
+close_warnings(T, Ends:bool, Warnings:chain) :<-
+    "What is lost by closing me"::
+    new(Warnings, chain),
+    (   close_warning(T, Ends, Why)
+    ->  terminal_label(T, Label),
+        send(Warnings, append, string('%s: %s', Label, Why))
+    ;   true
+    ).
+
+close_warning(T, Ends, Why) :-
+    get(T, terminal, PT),
+    (   Ends == @off,
+        capturing(PT, _, _)
+    ->  Why = 'This console shows the messages of Prolog'
+    ;   terminal_busy(PT, Why)
+    ).
+
+terminal_label(T, Label) :-
+    (   get(T, pane_tab, Tab)
+    ->  get(Tab, label, Label)
+    ;   get(T, pane_label, Label)
     ).
 
 closing_ends_application(T) :-
@@ -2556,10 +2579,7 @@ terminal_busy(PT, 'A program is running') :-
 ask_close(T, Ask, Why) :-
     Ask \== @off,
     get(T, pane_frame, F),
-    (   get(T, pane_tab, Tab)
-    ->  get(Tab, label, Label)
-    ;   get(T, pane_label, Label)
-    ),
+    terminal_label(T, Label),
     send(F, confirm_danger, close, '%s: %s.  Close anyway?', Label, Why).
 
 thread_connected(T, Thread:name) :->

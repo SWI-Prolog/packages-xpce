@@ -192,6 +192,26 @@ initialise(P, Level:int) :->
 
 :- pce_end_class(tp_needs).
 
+%       A pane that tells what is lost by closing it.
+
+:- pce_begin_class(tp_losing_pane, tp_pane, "Pane that loses something").
+
+:- dynamic close_confirmed/2.
+
+can_close(_P, _Ask:[bool]) :->
+    "Asking me would be a second question"::
+    fail.
+
+close_warnings(P, _Ends:bool, Warnings:chain) :<-
+    get(P, name, Name),
+    new(Warnings, chain(string('%s is lost', Name))).
+
+close_confirmed(P, Ends:bool) :->
+    get(P, name, Name),
+    assertz(close_confirmed(Name, Ends)).
+
+:- pce_end_class(tp_losing_pane).
+
 %       A pane that answers none of it.
 
 :- pce_begin_class(tp_bare, window, "Pane answering nothing at all").
@@ -267,6 +287,45 @@ pane(Name, Kind, P) :-
     new(P, tp_pane),
     send(P, name, Name),
     send(P, kind, Kind).
+
+%!  losing_frame(-Frame) is det.
+%
+%   A frame with three tabs of which the last two lose something.
+
+losing_frame(F) :-
+    retractall(close_confirmed(_,_)),
+    frame(F, _App, _P),
+    forall(member(Name, [three,two]),   % added after the current tab
+           ( new(P, tp_losing_pane),
+             send(P, name, Name),
+             send(P, kind, alpha),
+             send(F, append_pane, P, Name)
+           )).
+
+%!  close_frame(+Frame, +Answer, -Questions) is det.
+%
+%   Close Frame as the window manager does, pressing the button Answer in
+%   each dialog that is shown.  Questions are the texts of the dialogs.
+
+:- dynamic question/1.
+
+close_frame(F, Answer, Questions) :-
+    retractall(question(_)),
+    new(T, timer(0.1, message(@prolog, press_in_confirm, Answer))),
+    send(T, start),
+    send(F, close),
+    send(T, stop),
+    free(T),
+    findall(Q, retract(question(Q)), Questions).
+
+press_in_confirm(Answer) :-
+    get(@display?frames, find, @arg1?label == 'Confirm action', Fr),
+    get(Fr, member, dialog, D),
+    get(D, member, Answer, Button),
+    get(D, member, message, Label),
+    get(Label?selection, value, Question),
+    assertz(question(Question)),
+    send(Button, execute).
 
 %!  menus(+Frame, -Menus:list) is det.
 %
@@ -1327,6 +1386,34 @@ test(a_pane_that_refuses_keeps_the_frame_alive, true(Alive == true)) :-
     frame(F, _App, P),
     send(P, closable, @off),
     send(F, close),
+    (   object(F) ->  Alive = true ;  Alive = false ).
+
+%       Closing a window asks one question that tells all that is lost.
+
+test(closing_a_frame_asks_once,
+     [ Text-Alive-Confirmed ==
+       'Close this window with 3 tabs?\n  \u2022 two is lost\n  \u2022 \c
+        three is lost'-false-[two,three]
+     ]) :-
+    losing_frame(F),
+    close_frame(F, close_window, [Text]),
+    (   object(F) ->  Alive = true ;  Alive = false ),
+    findall(Name, close_confirmed(Name, @off), Confirmed).
+test(cancel_keeps_the_frame_as_it_was,
+     [ Asked-Alive-Tabs-Confirmed == 1-true-3-[]
+     ]) :-
+    losing_frame(F),
+    close_frame(F, cancel, Questions),
+    length(Questions, Asked),
+    (   object(F) ->  Alive = true ;  Alive = false ),
+    get(F?tabs?tabs, size, Tabs),
+    findall(Name, close_confirmed(Name, _), Confirmed).
+test(a_pane_that_refuses_keeps_a_frame_with_tabs, [Asked-Alive == []-true]) :-
+    losing_frame(F),
+    get(F, panes, Panes),
+    get(Panes, find, @arg1?name == one, P),
+    send(P, closable, @off),
+    close_frame(F, close_window, Asked),
     (   object(F) ->  Alive = true ;  Alive = false ).
 
 test(a_pane_that_says_nothing_agrees_to_close) :-
