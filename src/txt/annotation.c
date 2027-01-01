@@ -87,6 +87,7 @@ initialiseAnnotationFragment(AnnotationFragment a, TextBuffer tb,
 { assign(a, markup, CtoString(""));
   assign(a, font,   DEFAULT);
   assign(a, colour, DEFAULT);
+  assign(a, background, DEFAULT);
 
   if ( !ws_parse_markup(markup, NULL, NULL) )
     return markupAnnotationFragment(a, markup); /* prints the error */
@@ -141,6 +142,13 @@ colourAnnotationFragment(AnnotationFragment a, Colour colour)
 }
 
 
+static status
+backgroundAnnotationFragment(AnnotationFragment a, Colour background)
+{ assign(a, background, background);
+  return changed_annotation(a);
+}
+
+
 static StringObj
 getTextAnnotationFragment(AnnotationFragment a)
 { StringObj plain;
@@ -174,7 +182,10 @@ static vardecl var_annotation_fragment[] =
   SV(NAME_font, "[font]", IV_GET|IV_STORE, fontAnnotationFragment,
      NAME_appearance, "Font.  @default uses the font of the text"),
   SV(NAME_colour, "[colour]", IV_GET|IV_STORE, colourAnnotationFragment,
-     NAME_appearance, "Colour of text without a colour in the markup")
+     NAME_appearance, "Colour of text without a colour in the markup"),
+  SV(NAME_background, "[colour]*", IV_GET|IV_STORE,
+     backgroundAnnotationFragment,
+     NAME_appearance, "Background of the annotation")
 };
 
 static senddecl send_annotation_fragment[] =

@@ -111,6 +111,10 @@ associated editor or list_browser.  Of interesting to the user may be:
 - text_image<-character_position: int -> point
     X-offset, Y-BaseLine of character at the given index.
 
+- text_image<-annotation: event -> annotation_fragment
+    The annotation_fragment whose text, shown behind a line, is at the location
+    of the event.  Fails if there is none.
+
 - text_image<-index: event -> int
     Translate an event into the index of a character.  This method is used
     by class editor and class list_browser to implement pointer-associated

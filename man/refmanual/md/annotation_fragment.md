@@ -14,11 +14,18 @@ warning.  For example, this shows _X = 1_ behind the first line:
 As any fragment, an annotation moves along with the text if the text is
 edited.  It is destroyed if its text is deleted.  If the line is wrapped,
 the annotation is behind the last part.  Annotations of the same line are
-shown in the order of their position.  An annotation is cut if there is not
-enough space.  It is not shown if there is hardly any space.
+shown in the order of their position.  If there is not enough space, this is
+divided over the annotations and long annotations are cut.  The last ones are not
+shown if this leaves hardly any space.
 
-Annotations are shown by all editors of the text_buffer.  The default colour is
-the class variable `text_image.annotation_colour`.
+Annotations are shown by all editors of the text_buffer.  To tell them from the
+text, annotations have a background and their text is translucent.  The defaults
+are the class variables `text_image.annotation_colour`,
+`text_image.annotation_background` and `text_image.annotation_opacity`.
+
+Use `text_image<-annotation` to find the annotation below the pointer.  If a
+subclass defines `<-popup`, PceEmacs shows this menu if the user clicks the
+annotation using the right mouse button.
 
 @see class markup_text
 @see class fragment
@@ -40,6 +47,11 @@ the class variable `text_image.annotation_colour`.
     Colour for text that has no colour in the markup.
 
     **Defaults**: @default, use `text_image.annotation_colour`.
+
+- annotation_fragment<->background: [colour]*
+    Background of the annotation.  If @nil, it has no background.
+
+    **Defaults**: @default, use `text_image.annotation_background`.
 
 ## Send methods {#class-annotation_fragment-send}
 

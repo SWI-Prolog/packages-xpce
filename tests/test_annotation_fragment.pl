@@ -112,7 +112,8 @@ lines(E, Lines) :-
     red_lines(E, Pairs),
     findall(L, member(L-_, Pairs), Lines).
 
-:- begin_tests(annotation_fragment).
+:- begin_tests(annotation_fragment, [setup(opacity(1.0, Old)), cleanup(opacity(Old, _))]).
+
 
 test(line, [ Lines == [2] ]) :-
     editor("one\ntwo\nthree\n", E),
@@ -237,4 +238,77 @@ first_column(E, X) :-
     red_columns(E, 1, [X|_]),
     !.
 
+%   The text is translucent, the background is not.
+
+test(opacity, [ L1-L2 == [1]-[], setup(true), cleanup(opacity(1.0, _)) ]) :-
+    editor("one\n", E),
+    annotate(E, 0, 1, _),
+    lines(E, L1),
+    opacity(0.5, _),
+    lines(E, L2).
+test(background, [ L1-L2-L3 == []-[1]-[] ]) :-
+    editor("one\n", E),
+    new(A, annotation_fragment(E, 0, 1, "abcd")),
+    lines(E, L1),
+    send(A, background, red),
+    lines(E, L2),
+    send(A, background, @nil),
+    lines(E, L3).
+%   Each of several wide annotations gets some space.
+
+test(share, [ true(Shared < Full), true(Shared > Full/3) ]) :-
+    editor("one two\n", 60, E),
+    wide(E, 0, '#ff0000', _),
+    red_lines(E, [1-Full]),
+    wide(E, 4, '#00ff00', _),
+    red_lines(E, [1-Shared]).
+test(share_short, [ true(Full-Shared < Full/3) ]) :-
+    editor("one two\n", 60, E),        % short one needs no equal share
+    wide(E, 0, '#ff0000', _),
+    red_lines(E, [1-Full]),
+    new(_, annotation_fragment(E, 4, 1, "ab")),
+    red_lines(E, [1-Shared]).
+
+wide(E, Start, Colour, A) :-
+    format(string(Markup),
+           "<span background='~w'>~*c</span>", [Colour, 100, 0's]),
+    new(A, annotation_fragment(E, Start, 1, Markup)).
+
+test(event, [ Found == [none,a1,a2,none] ]) :-
+    new(W, view),
+    send(W, size, size(40, 5)),
+    send(W, append, "one two\nthree\n"),
+    new(A1, annotation_fragment(W, 0, 1, "abcd")),
+    new(A2, annotation_fragment(W, 4, 1, "efgh")),
+    send(W, create),
+    send(W, compute),
+    get(W, text_image, TI),
+    send(TI, compute),
+    get(TI, character_position, 0, point(X0, Y)),
+    get(TI, character_position, 1, point(X1, _)),
+    Ex is X1-X0,
+    findall(Name,
+            ( member(Column-Y1, [3-Y, 11-Y, 16-Y, 11-(Y+20)]),
+              X is X0+Column*Ex,
+              Y2 is Y1-2,
+              annotation_at(TI, X, Y2, A1, A2, Name)
+            ), Found),
+    free(W).
+
+annotation_at(TI, X, Y, A1, A2, Name) :-
+    new(Ev, event(loc_move, TI, X, Y)),
+    (   get(TI, annotation, Ev, A)
+    ->  (   A == A1
+        ->  Name = a1
+        ;   A == A2
+        ->  Name = a2
+        )
+    ;   Name = none
+    ).
+
 :- end_tests(annotation_fragment).
+
+opacity(New, Old) :-
+    get(class(text_image), class_variable, annotation_opacity, CV),
+    get(CV, value, Old),
+    send(CV, value, New).

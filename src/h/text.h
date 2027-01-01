@@ -102,6 +102,7 @@ NewClass(annotation_fragment)
   CharArray	markup;			/* Shown behind the line */
   FontObj	font;			/* Font or @default */
   Colour	colour;			/* Colour or @default */
+  Any		background;		/* Colour, @nil or @default */
 End;
 
 NewClass(style)
