@@ -736,6 +736,14 @@ imply X-specific semantics.
     windows using Cairo instead.  The two differ if the renderer draws
     differently, e.g., for the sdl_layer objects of an sdl_window.
 
+- frame<-transparent_popups: -> bool
+    `@on` if a frame of `<-kind` `popup` that is transient for this frame
+    can be transparent.  This requires Wayland, MacOS or X11 with a
+    compositing manager.  Such a popup window whose
+    window<->background has an alpha below 255 shows what is below it
+    where nothing is painted.  This is used for tooltips to get rounded
+    corners and a drop shadow.
+
 - frame<-keyboard_focus: -> window
     Window currently designated to receive keyboard input.
 
