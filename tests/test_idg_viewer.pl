@@ -46,12 +46,14 @@ Run with:
 :- use_module(library(plunit)).
 :- if(current_prolog_flag(threads, true)).
 :- use_module(library(swi/pce_idg_viewer)).
+:- use_module(library(swi/table_graph)).
 :- endif.
 
 test_idg_viewer :-
     run_tests([ idg_graph,
                 idg_viewer,
-                idg_variants
+                idg_variants,
+                table_graph
               ]).
 
 %   The data are in this module, the rules are non-modular code in
@@ -114,6 +116,9 @@ user:tv_max(b, 2).
 user:tv_u(1).
 user:tv_u(2) :- tnot(user:tv_v(2)).
 user:tv_v(2) :- tnot(user:tv_u(2)).
+
+table_graph_delete_all :-
+    forall(table_graph(Id, _, _, _), table_graph_delete(Id)).
 
 fill_user :-
     abolish_all_tables,
@@ -527,6 +532,98 @@ browser_keys(V, Keys) :-
     get(V?browser?dict, members, Ch),
     chain_list(Ch, DIs),
     maplist([DI,K]>>get(DI, key, K), DIs, Keys).
+
+%   The graph of tables that are not incremental: p(a) uses not q(a), q(b) and
+%   d(_).  The table for q(a) has an undefined answer.
+
+tables(Id) :-
+    thread_self(Me),
+    table_graph_create(Me, user:tv_count(a),
+                       graph([ node(1, user:tv_count(a), table(1,0)),
+                               node(2, user:tv_u(a), table(1,1)),
+                               node(3, user:tv_u(_), table(0,0)),
+                               node(4, user:tv_data(_), dynamic)
+                             ],
+                             [ edge(2, 1, negative),
+                               edge(3, 1, positive),
+                               edge(4, 1, positive),
+                               edge(4, 3, positive)
+                             ]), false, Id).
+
+:- begin_tests(table_graph, [ condition(current_prolog_flag(threads, true)),
+                              cleanup(table_graph_delete_all)
+                            ]).
+
+test(predicates, Nodes-Edges == [ node(user:tv_count/1,1,0),
+                                  node(user:tv_data/1,1,0),
+                                  node(user:tv_u/1,2,1)
+                                ]-
+                                [ edge(user:tv_data/1,user:tv_count/1,1),
+                                  edge(user:tv_data/1,user:tv_u/1,1),
+                                  edge(user:tv_u/1,user:tv_count/1,negative(2,1))
+                                ]) :-
+    tables(Id),
+    table_graph_predicates(Id, Nodes, Edges).
+test(patterns, Nodes-Edges == [ node(pattern(U,tv_u(+)),1,1),
+                                node(pattern(U,tv_u(-)),1,0)
+                              ]-
+                              [ edge(pred(user:tv_data/1),
+                                     pattern(U,tv_u(-)),1),
+                                edge(pattern(U,tv_u(+)),pred(user:tv_count/1),
+                                     negative(1,1)),
+                                edge(pattern(U,tv_u(-)),pred(user:tv_count/1),1)
+                              ]) :-
+    U = user:tv_u/1,
+    tables(Id),
+    table_graph_patterns(Id, [U], Nodes, Edges0),
+    msort(Edges0, Edges).
+test(overview, Edges == [edge(no_file, file(File), 2)]) :-
+    this_file(File),
+    fill_user,
+    tables(Id),
+    idg_graph(Id, [], graph(_, Edges)).
+test(dot, [ true(Dashed), true(Undefined), true(Edge), true(Kind) ]) :-
+    tables(Id),
+    table_graph_predicates(Id, Nodes, Edges),
+    idg_focus_graph(idg(Nodes, Edges), user:tv_count/1, limits(2,2,6,12,30),
+                    Graph),
+    idg_dot(Graph, Dot, _, [focus(user:tv_count/1), type(tables)]),
+    Dashed = sub_string(Dot, _, _, _, "style=dashed, color=\"#c04040\""),
+    Undefined = sub_string(Dot, _, _, _, "2 goals, 1 undefined"),
+    Edge = sub_string(Dot, _, _, _, "2 edges, 1 due to negation"),
+    Kind = sub_string(Dot, _, _, _, "user:tv_count/1 (table): 1 goal").
+test(deleted, [Nodes,Edges,PNodes,PEdges] == [[],[],[],[]]) :-
+    tables(Id),                         % a thread may still be reading it
+    table_graph_delete(Id),
+    idg_graph(Id, [], graph(Nodes, Edges)),
+    table_graph_patterns(Id, [user:tv_u/1], PNodes, PEdges).
+test(viewer, [ condition(has_dot),
+               Selected-Current-Type-Variants-Dyn ==
+                   Id-PI-tables-Me-false
+             ]) :-
+    fill_user,
+    tables(Id),
+    PI = user:tv_u/1,
+    new(V, prolog_idg_viewer),
+    send(V, show_predicate, Id, PI),
+    wait_for(get(V, graph, idg(Nodes, _)), Nodes \== [], 60),
+    wait_for(focus_names(V, Names), memberchk(n1-_, Names), 60),
+    get(V?thread_menu, selection, Selected),
+    get(V, predicate, Current),
+    get(V, type, Type),
+    get(V, variants_thread, pred(PI), Variants),
+    thread_self(Me),
+    (   get(V, variants_thread, pred(user:tv_data/1), _)
+    ->  Dyn = true
+    ;   Dyn = false
+    ),
+    send(V, thread, Me),                % can go back
+    send(V, update_threads),
+    assertion(get(V?thread_menu, member, Id, _)),
+    free(V),
+    assertion(\+ table_graph(Id, _, _, _)).
+
+:- end_tests(table_graph).
 
 :- begin_tests(idg_viewer, [ condition((current_prolog_flag(threads, true),
                                         has_dot))

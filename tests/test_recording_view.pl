@@ -42,6 +42,7 @@ user.
 
 :- set_prolog_flag('SDL_VIDEODRIVER', dummy).
 :- use_module(library(pce)).
+:- autoload(library(swi/table_graph), [table_graph/4]).
 :- use_module(library(plunit)).
 :- use_module(library(apply)).
 :- use_module(library(lists)).
@@ -720,7 +721,7 @@ search(P1, P2, Label, View) :-
 test(tools, [ Tools == ['1'-(test_recording_view:inc_data/1)-true-true] ]) :-
     browse(inc_plain(_), tools(Tools), _).
 test(tools, [ Tools == ['1'-(test_recording_view:num/1)-true-false,
-                        '2'-(test_recording_view:win/1)-true-false] ]) :-
+                        '2'-(test_recording_view:win/1)-true-true] ]) :-
     browse(no_win(1), tools(Tools), _).
 test(tools, [ Tools == ['1'-(system:atom_length/2)-false-false] ]) :-
     browse(text_goal(a), tools(Tools), _).
@@ -733,11 +734,11 @@ tools(Tools, View) :-
     get(Tree, node, top, Node),
     get(Node?sons, map, @arg1?identifier, Chain),
     chain_list(Chain, Ids),
-    findall(Id-PI-Source-Inc,
+    findall(Id-PI-Source-Deps,
             ( member(Id, Ids),
               prolog_recording:goal_predicate(Tree, Id, PI),
               truth(send(Tree, has_source, Id), Source),
-              truth(send(Tree, incremental, Id), Inc)
+              truth(send(Tree, has_dependencies, Id), Deps)
             ), Tools).
 
 :- meta_predicate truth(0, -).
@@ -747,6 +748,28 @@ truth(Goal, Truth) :-
     ->  Truth = true
     ;   Truth = false
     ).
+
+%   The dependencies of a table that is not incremental are found by the
+%   thread that is being debugged.
+
+test(dependencies, [ Graph-Thread == Expected-Owner ]) :-
+    Win = test_recording_view:win/1,
+    Expected = idg([node(Win,4,2)], [edge(Win,Win,negative(4,4))]),
+    browse(win(1), dependencies(Graph, Thread, Owner), _).
+
+dependencies(Graph, Thread, Owner, View) :-
+    get(View, thread, Owner),
+    send(View, dependencies, top),
+    wait_until(( get(@prolog_ide, tool, prolog_idg_viewer, Viewer),
+                 get(Viewer, tables, Id),
+                 Id \== @nil,
+                 get(Viewer, graph, Graph),
+                 Graph \= idg([], _)
+               )),
+    table_graph(Id, Thread, _, _),
+    send(Viewer, destroy),
+    assertion(\+ table_graph(Id, _, _, _)),
+    wait_until(get(View, mode, wait_user)).
 
 test(search_popup, [ Path-Yes == '1.s'-['1'] ]) :-
     browse(driver, search_popup(Path, Yes), _).

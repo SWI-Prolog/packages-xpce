@@ -62,11 +62,14 @@
 :- autoload(library(prolog_diagnose),
             [ dd_kind/2, dd_goal/2, dd_clause/2, dd_clauses/4, dd_location/2,
               dd_call_site/3, dd_call_location/2, dd_bindings/2, dd_clause_bindings/4,
-              dd_residual_program/2
+              dd_residual_program/2, dd_property/2
             ]).
 :- autoload(library(listing), [portray_clause/2]).
 :- autoload(library(pce_emacs), [start_emacs/0]).
 :- autoload(library(swi/pce_idg_viewer), [idg_scope/3]).
+:- autoload(library(swi/table_graph), [table_graph_create/5]).
+:- autoload(library(prolog_table_dependencies), [table_dependencies/3]).
+:- autoload(library(prolog_proof), [refused_hazards/3]).
 
 /** <module> Browse recorded goals in the GUI tracer
 
@@ -93,6 +96,9 @@ are identified by their path, see dd_path/2.  Requests are
     not change the current node.  Which is one of `all`, `tabled` to only
     show tabled goals or `undefined` to only show tabled goals that are
     undefined.  This remains so until the next filter request.
+  - tables(Path)
+    Find the dependencies between the tables for the goal Path and show them.
+    Does not change the current node.
   - next
     Quit and ask for the next answer
   - quit
@@ -161,6 +167,9 @@ serve_request(State, View, Action) :-
     ;   Request = filter(Text, Scope, Which)
     ->  handle_filter(Text, Scope, Which, State, State1, View),
         serve_request(State1, View, Action)
+    ;   Request = tables(Path)
+    ->  handle_tables(Path, State, View),
+        serve_request(State, View, Action)
     ;   handle(Request, State, State1),
         serve(State1, View, Action)
     ).
@@ -183,6 +192,45 @@ handle_filter(Text, Scope, Which, State0, State, View) :-
         )
     ;   State = State0,
         update_view(View, report(warning, 'There is no such goal'))
+    ).
+
+%   handle_tables(+Path, +State, +View)
+%
+%   Find which tables are used for the goal Path.  This runs the clauses for
+%   these tables again.  We only know about side effects if the tables were
+%   created while recording.
+
+handle_tables(Path, State, View) :-
+    (   catch(interruptible(goal_tables(Path, State, Result)), Ex, true)
+    ->  true
+    ;   Result = report(warning, 'There is no such goal')
+    ),
+    (   var(Ex)
+    ->  update_view(View, Result)
+    ;   Ex = unwind(_)
+    ->  throw(Ex)
+    ;   failed_message(Ex, Message),
+        update_view(View, report(warning, '%s', Message))
+    ).
+
+goal_tables(Path, State, Result) :-
+    dd_move(path(Path), State.session, Session),
+    dd_current(Session, Node),
+    dd_goal(Node, Goal),
+    findall(Hazard, dd_property(Node, hazard(Hazard)), Hazards),
+    refused_hazards(Hazards, Refused, []),
+    (   Refused \== [],
+        \+ confirm_recording(ddebug(side_effects(Goal, Refused)))
+    ->  Result = report(status, 'Cancelled')
+    ;   table_dependencies([Goal], Graph, [more(More)]),
+        Graph = graph([node(_, M:Head, Kind)|_], _),
+        (   Kind = table(_, _)
+        ->  thread_self_id(Thread),
+            table_graph_create(Thread, M:Head, Graph, More, Id),
+            functor(Head, Name, Arity),
+            Result = show_tables(Id, M:Name/Arity)
+        ;   Result = report(warning, 'There is no complete table for this goal')
+        )
     ).
 
 find_term("", State0, State) =>
@@ -649,9 +697,9 @@ predicate_source(M:Name/Arity, File) :-
     ),
     source_file(File).
 
-incremental(M:Name/Arity) :-
+predicate_has_property(M:Name/Arity, Property) :-
     functor(Head, Name, Arity),
-    predicate_property(M:Head, incremental).
+    predicate_property(M:Head, Property).
 
 %!  residual_program(+Path, -Clauses) is semidet.
 %
@@ -774,6 +822,7 @@ input_focus(F, Focus:bool) :->
 browse_request(move(_)).
 browse_request(more(_)).
 browse_request(filter(_,_,_)).
+browse_request(tables(_)).
 
 %   The user may close the window before we get here.
 
@@ -937,16 +986,28 @@ residual(F, Path:[name]) :->
     ;   send(F, report, warning, 'This goal is not undefined')
     ).
 
+%   Incremental tabling maintains the dependencies.  For other tables, the
+%   thread that recorded the goal must run the clauses again.
+
 dependencies(F, Path:name) :->
-    "Show the incremental dependencies of the predicate of a goal"::
+    "Show the dependencies between the tables for a goal"::
     get(F, member, stack, Tree),
     goal_predicate(Tree, Path, PI),
     get(F, thread, Thread),
     (   idg_scope(Thread, PI, Scope)
     ->  send(@prolog_ide, idg_viewer, Scope, PI)
-    ;   send(F, report, warning,
-             'This predicate has no incremental dependencies')
+    ;   predicate_has_property(PI, tabled)
+    ->  (   send(F, request, tables(Path))
+        ->  send(F, report, progress, 'Finding dependencies ...')
+        ;   true
+        )
+    ;   send(F, report, warning, 'This predicate has no dependencies')
     ).
+
+show_tables(F, Id:name, PI:prolog) :->
+    "Show the dependencies found for request tables(Path)"::
+    send(F, report, done),
+    send(@prolog_ide, idg_viewer, Id, PI).
 
 file_call_graph(F, Path:name) :->
     "Show the predicate of a goal in the call graph of its file"::
@@ -1331,7 +1392,7 @@ popup(T, Id:name, Popup:popup) :<-
                           condition := message(T, has_source, Id)),
                 menu_item(show_dependencies,
                           message(View, dependencies, Id),
-                          condition := message(T, incremental, Id),
+                          condition := message(T, has_dependencies, Id),
                           end_group := @on),
                 menu_item(view_goal,
                           message(View, view_goal, Id)),
@@ -1362,10 +1423,14 @@ has_source(T, Id:name) :->
     goal_predicate(T, Id, PI),
     predicate_source(PI, _).
 
-incremental(T, Id:name) :->
-    "True if the predicate of the goal is incremental"::
+has_dependencies(T, Id:name) :->
+    "True if the goal is tabled or incremental"::
+    current_prolog_flag(threads, true), % needed by the viewer
     goal_predicate(T, Id, PI),
-    incremental(PI).
+    (   predicate_has_property(PI, tabled)
+    ->  true
+    ;   predicate_has_property(PI, incremental)
+    ).
 
 goal_predicate(T, Id, PI) :-
     goal_description(T, Id, Description),
