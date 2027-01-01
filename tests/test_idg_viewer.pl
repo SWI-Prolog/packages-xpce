@@ -552,6 +552,23 @@ test(show_predicate, [ Current-Selected == PI-main ]) :-
     get(V?thread_menu, selection, Selected),
     free(V).
 
+%   The thread menu is empty if there are no tables when we open the viewer.
+
+test(menu_height, true(MenuBottom =< FilterY)) :-
+    abolish_all_tables,
+    new(V, prolog_idg_viewer),
+    send(V, create),
+    fill,
+    send(V, update_threads),
+    get(V, thread_menu, Menu),
+    get(Menu, bottom_side, MenuBottom),
+    get(Menu?device, member, filter, Filter),
+    get(Filter, y, FilterY),
+    get(Filter, bottom_side, FilterBottom),
+    get(Menu?device?visible, height, Height),
+    assertion(Height >= FilterBottom),
+    free(V).
+
 %   Incremental dynamic predicates have a style of their own.
 
 test(browser_styles, Styles == [dynamic, @default]) :-
