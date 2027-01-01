@@ -194,6 +194,17 @@ test(graphical_balloon, [ condition(combo_boxes),
     send(D?frame, destroy),
     free(Tip).
 
+%   A cycle menu shows the selected item
+
+test(cycle_menu, Tip == 'Second') :-
+    new(M, menu(m, cycle)),
+    send(M, append, new(A, menu_item(a))),
+    send(M, append, new(B, menu_item(b))),
+    send(A, help_message, tag, 'First'),
+    send(B, help_message, tag, 'Second'),
+    send(M, selection, b),
+    get(M, help_message, tag, String),
+    get(String, value, Tip).
 test(print_name, Name == 'An item') :-
     new(DI, dict_item(x, 'An item')),
     get(DI, print_name, Name0),
