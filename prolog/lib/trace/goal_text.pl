@@ -60,7 +60,8 @@ variable(goal,     string,      get, "Text of the goal, including the module").
 variable(prefix,   string*,     get, "Text to show before the goal").
 variable(remark,   string*,     get, "Text to show after the goal").
 variable(warning,  bool := @off, get, "Show <-remark as a warning").
-variable(match,    char_array*, get, "Highlight this text").
+variable(match,    [char_array]*, get,
+         "Highlight this text or, if @default, the entire goal").
 variable(inverted, bool := @off, get, "I am the selected node of the tree").
 
 initialise(GT, Goal:goal=string, Prefix:prefix=[string]*,
@@ -75,7 +76,7 @@ initialise(GT, Goal:goal=string, Prefix:prefix=[string]*,
     send(GT, slot, warning, TheWarning),
     send(GT, update).
 
-match(GT, Text:char_array*) :->
+match(GT, Text:[char_array]*) :->
     "Highlight Text, ignoring white space and, without upper case, case"::
     send(GT, slot, match, Text),
     send(GT, update).
@@ -110,8 +111,12 @@ update(GT) :->
     ),
     (   get(GT, match, Match),
         Match \== @nil
-    ->  get(Match, value, MatchText),
-        match_range(Goal, MatchText, Start, MB, ME),
+    ->  (   Match == @default
+        ->  MB = Start,
+            string_length(Goal, ME)
+        ;   get(Match, value, MatchText),
+            match_range(Goal, MatchText, Start, MB, ME)
+        ),
         Ranges = [range(MB,ME,[background(ui_isearch_background)])|Ranges0]
     ;   Ranges = Ranges0
     ),
@@ -156,7 +161,7 @@ bold_range(Ranges, B, E) :-
 
 %!  match_range(+Goal, +Text, +Start, -B, -E) is det.
 %
-%   Find Text in Goal the way dd_text_matches/2 does.   If the match is (also)
+%   Find Text in Goal the way dd_find/3 does.   If the match is (also)
 %   in the module, this is the entire goal.
 
 match_range(Goal, Text, Start, B, E) :-

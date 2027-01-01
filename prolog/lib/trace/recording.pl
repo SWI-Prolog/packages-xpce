@@ -55,7 +55,8 @@
 :- autoload(library(pairs), [pairs_values/2]).
 :- autoload(library(prolog_ddebug_session),
             [ dd_session/3, dd_current/2, dd_current_children/2, dd_move/3, dd_describe/3,
-              dd_filter/4, dd_path/2, dd_text_matches/2, dd_outline/4
+              dd_filter/4, dd_path/2, dd_outline/4,
+              dd_query/3, dd_query_prefix/3
             ]).
 :- autoload(library(prolog_key_predicates), [key_predicates/2]).
 :- autoload(library(prolog_diagnose),
@@ -86,7 +87,8 @@ are identified by their path, see dd_path/2.  Requests are
   - more(Path)
     Go to Path and show more children
   - filter(Text, Scope, Which)
-    Find the goals below the node Scope that match Text.  If Text is "",
+    Find the goals below the node Scope that match Text, which is plain text
+    or a pattern as described with dd_query/3.  If Text is "",
     find what is needed to show the current node in the entire tree.  Does
     not change the current node.  Which is one of `all`, `tabled` to only
     show tabled goals or `undefined` to only show tabled goals that are
@@ -116,7 +118,7 @@ navigate_recording(Node, Options, Action) :-
     open_view(View),
     send_tracer(View, clear),
     serve(#{session:Session, limit:Limit, next:Next, message:"",
-            which:all},
+            which:all, find:none},
           View, Action).
 
 default_limit(100).
@@ -133,6 +135,8 @@ default_limit(100).
 %     - which
 %       Goals shown in the tree.  One of `all`, `tabled`, `undefined` or
 %       `key`.
+%     - find
+%       What the user wants to find, as needed for dd_find/3, or `none`.
 %     - key_predicates
 %       Result of key_predicates/2 after the user asked for `key`.
 %     - tables
@@ -162,11 +166,13 @@ serve_request(State, View, Action) :-
     ).
 
 handle_filter(Text, Scope, Which, State0, State, View) :-
-    (   catch(interruptible(filter(Which, Text, Scope, State0, State1,
-                                   Result)),
+    (   catch(interruptible(( find_term(Text, State0, State1),
+                              filter(Which, Text, Scope, State1, State2,
+                                     Result)
+                            )),
               Ex, true)
     ->  (   var(Ex)
-        ->  State = State1.put(which, Which),
+        ->  State = State2.put(which, Which),
             b_setval(prolog_recording, State),
             update_view(View, show_filter(Result.put(which, Which)))
         ;   Ex = unwind(_)
@@ -179,11 +185,26 @@ handle_filter(Text, Scope, Which, State0, State, View) :-
         update_view(View, report(warning, 'There is no such goal'))
     ).
 
+find_term("", State0, State) =>
+    State = State0.put(find, none).
+find_term(Text, State0, State) =>
+    dd_query(Text, Term, []),
+    State = State0.put(find, Term).
+
+%   match_options(+State, -Options)
+%
+%   Options to add the key `match` to goals the user wants to find.
+
+match_options(State, Options), State.find == none =>
+    Options = [].
+match_options(State, Options) =>
+    Options = [match(State.find)].
+
 %   filter(+Which, +Text, +Scope, +State0, -State, -Result)
 %
 %   As filter/4.  If we do not show all goals, Result has the key `tables`
 %   with the result of dd_outline/4.  If Text is not "", this has all goals
-%   below Scope and the view selects the ones that match.
+%   below Scope and the view selects the ones that have the key `match`.
 
 filter(all, Text, Scope, State0, State, Result) =>
     State = State0,
@@ -216,18 +237,23 @@ find_key_predicates(_, State0, State) =>
 
 %   tables(+Which, +State, -Session, -Tables, +Options)
 
-tables(tabled, State, S, Tables, Options) =>
+tables(Which, State, S, Tables, Options) =>
+    match_options(State, Match),
+    append(Match, Options, Options1),
+    outline(Which, State, S, Tables, Options1).
+
+outline(tabled, State, S, Tables, Options) =>
     append(Options, [open(decisive),max_goals(100),max_depth(6),
                      predicate(true)], Options1),
     dd_outline(State.session, S, Tables, Options1).
-tables(key, State, S, Tables, Options) =>
+outline(key, State, S, Tables, Options) =>
     append(Options,
            [ select(predicates(State.key_predicates)),
              open(decisive),max_goals(100),max_depth(6),
              predicate(true)
            ], Options1),
     dd_outline(State.session, S, Tables, Options1).
-tables(undefined, State, S, Tables, Options) =>
+outline(undefined, State, S, Tables, Options) =>
     append(Options, [undefined(true),open(undefined),max_depth(6),
                      predicate(true)], Options1),
     dd_outline(State.session, S, Tables, Options1).
@@ -244,7 +270,7 @@ filter("", Scope, State, Result) =>
     Result = #{text:"", scope:Scope, callers:Callers}.
 filter(Text, Scope, State, Result) =>
     dd_move(path(Scope), State.session, Session),
-    dd_filter(text(Text), Session, Result0,
+    dd_filter(State.find, Session, Result0,
               [max_depth(6), predicate(true)]),
     Result = Result0.put(#{text:Text, scope:Scope}).
 
@@ -431,11 +457,13 @@ next_request(View, Request) :-
 description(State, View, Description) :-
     Session = State.session,
     dd_current(Session, Node),
+    match_options(State, Match),
     dd_describe(Session, Description0,
                 [ max_children(State.limit),
                   max_answers(1),
                   max_depth(6),
                   predicate(true)
+                | Match
                 ]),
     node_style(Description0, Style),
     dd_current_children(Session, Children),
@@ -1205,10 +1233,9 @@ user goes to a node.  Closing a node hides them, so opening it again does
 not need the recorded data.
 
 The goals we know about are in seen_goal/5.  If there is a filter, the tree
-shows only the goals that match and their callers.  These are the goals that
-are found by the debugged thread and those from seen_goal/5.  We need both:
-the children of a tabled goal are not recorded, but only found if the user
-goes to this goal.  If the filter is removed we create the tree again.
+shows only the goals that match and their callers.  These are found by the
+debugged thread.  The children of a tabled goal are not recorded, but only
+found if the user goes to this goal.  If the filter is removed we create the tree again.
 */
 
 :- dynamic
@@ -1459,13 +1486,10 @@ show_matches(Result, T) :-
            ( remember_goal(Goal, T),
              show_goal(Goal.path, T)
            )),
-    findall(Path, (   member(Goal, Result.goals),
-                      get_dict(match, Goal, true),
-                      Path = Goal.path
-                  ;   seen_goal(T, _, _, Path, Description),
-                      matches(Result.text, Scope, Path, Description)
-                  ), Paths0),
-    sort(Paths0, Paths),
+    findall(Path, ( member(Goal, Result.goals),
+                    get_dict(match, Goal, true),
+                    Path = Goal.path
+                  ), Paths),
     length(Paths, Count),
     send(T, slot, matches, Count),
     forall(member(Path, Paths), show_match(Path, T)).
@@ -1478,17 +1502,19 @@ show_match(Path, T) :-
 mark_match(Node, T) :-
     get(T, applied, filter(Text, _, _)),
     get(Node?image, label_text, Label),
-    send(Label, match, Text).
+    (   dd_query_prefix(Text, _, _)
+    ->  send(Label, match, @default)
+    ;   send(Label, match, Text)
+    ).
 
-%   True if the goal at Path matches the current filter.
+%   True if the goal at Path matches the current filter.  The thread that is
+%   debugged tells this.  As the filter may change, this must not be used for
+%   descriptions from seen_goal/5.
 
 is_match(Path, Description, T) :-
-    get(T, applied, filter(Text, Scope, _)),
-    matches(Text, Scope, Path, Description).
-
-matches(Text, Scope, Path, Description) :-
-    below(Scope, Path),
-    dd_text_matches(Text, Description.goal).
+    get_dict(match, Description, true),
+    get(T, applied, filter(_, Scope, _)),
+    below(Scope, Path).
 
 %   The goal of a step `s` is the goal it is below.
 
@@ -1730,7 +1756,8 @@ show_any_goal(Description, T) :-
     get(T, node, Path, Node),
     (   is_filtered(T),
         \+ get(T, expand, Path)
-    ->  forall(( seen_goal(T, Path, _, ChildPath, Child),
+    ->  forall(( member(Child, Description.children),
+                 child_path(Path, Child.step, ChildPath),
                  is_match(ChildPath, Child, T)
                ),
                show_match(ChildPath, T))
@@ -2039,6 +2066,45 @@ reference(TB, Ref:point) :<-
 
 :- pce_end_class(goal_filter_bar).
 
+%   Ways to find goals.  The label is also the prefix in the text field.  See
+%   dd_query/3.
+
+filter_mode(text, 'Text',
+            'Goals whose text contains what you type').
+filter_mode(=,    '=',
+            'Goals that unify with a pattern, optionally followed by a \c
+             condition.\nExample: = member(_,L), length(L,N), N > 1000').
+filter_mode(==,   '==',
+            'Goals that are equal to a term (==)\n\c
+             Example: == member(x,[x,y])').
+filter_mode(=@=,  '=@=',
+            'Goals that are a variant of a term, i.e., have variables at \c
+             the same places (=@=)\nExample: =@= append(_,_,[a])').
+
+:- pce_begin_class(goal_filter_mode, menu,
+                   "How to find goals: text or a pattern").
+
+initialise(M, Message:code) :->
+    send_super(M, initialise, mode, cycle, Message),
+    send(M, show_label, @off),
+    forall(filter_mode(Mode, Label, Help),
+           ( send(M, append, new(MI, menu_item(Mode, @default, Label))),
+             send(MI, help_message, tag, Help)
+           )).
+
+follow(M, Text:prolog) :->
+    "Show the mode that belongs to the text of the filter"::
+    (   dd_query_prefix(Text, Compare, _)
+    ->  Mode = Compare
+    ;   Mode = text
+    ),
+    (   get(M, selection, Mode)
+    ->  true
+    ;   send(M, selection, Mode)
+    ).
+
+:- pce_end_class(goal_filter_mode).
+
 :- pce_begin_class(prolog_recording_filter, dialog,
                    "Filter the recorded goals").
 
@@ -2056,9 +2122,11 @@ initialise(D) :->
                                      image(resource(Image)), Help,
                                      name := Which))
            )),
+    send(D, append, new(M, goal_filter_mode(message(D, mode, @arg1))), right),
     send(D, append, new(F, goal_filter_item(filter, message(D, filter, @arg1))),
          right),
     send(TB, alignment, left),
+    send(M, alignment, left),
     send(F, alignment, left),
     send(F, show_label, @off),
     send(D, below, @nil).
@@ -2073,6 +2141,23 @@ below(D, Goal:prolog) :->
     ->  send(F, placeholder, 'Filter goals (/)')
     ;   send(F, placeholder, string('Filter goals below %s', Goal))
     ).
+
+mode(D, Mode:{text,=,==,=@=}) :->
+    "Start the text with the prefix for Mode, keeping the pattern"::
+    get(D, member, filter, F),
+    get(F, filter_text, Text0),
+    (   dd_query_prefix(Text0, _, Pattern0)
+    ->  split_string(Pattern0, "", " \t", [Pattern])
+    ;   Pattern = Text0
+    ),
+    (   Mode == text
+    ->  Text = Pattern
+    ;   format(string(Text), '~w ~w', [Mode, Pattern])
+    ),
+    send(F, selection, Text),
+    send(F, caret, @default),
+    send(F, apply_filter),
+    send(D, start).
 
 filter(D, Text:prolog) :->
     "Show goals that match Text"::
@@ -2143,21 +2228,67 @@ typed(FI, Id:'event|event_id') :->
     ;   Key = Id
     ),
     (   Key == 'RET'
-    ->  send(FI?device, stop)
+    ->  (   send(FI, apply_filter, @on)
+        ->  send(FI?device, stop)
+        ;   true                        % syntax error
+        )
     ;   Key == 'ESC'
     ->  send(FI, clear),
         send(FI?device, stop)
     ;   send_super(FI, typed, Id)
     ).
 
-apply_filter(FI) :->
-    "Call <-filter_message with the text"::
+filter_text(FI, Text:prolog) :<-
+    "What is typed as a string"::
     get(FI?displayed_value, value, Text0),
-    atom_string(Text0, Text),
+    atom_string(Text0, Text).
+
+%   We do not use a pattern while it is being typed.  Most of the time this
+%   is not valid and we do not want to run half of a condition.
+
+apply_filter(FI, Return:[bool]) :->
+    "Call <-filter_message with the text.  A pattern needs Return"::
+    get(FI, filter_text, Text),
+    get(FI?device, member, mode, Menu),
+    send(Menu, follow, Text),
+    (   dd_query_prefix(Text, _, _)
+    ->  query_state(Text, State),
+        apply_pattern(State, Return, Text, FI)
+    ;   send(FI, forward_filter, Text)
+    ).
+
+forward_filter(FI, Text:prolog) :->
     get(FI, filter_message, Message),
     send(Message, forward, prolog(Text)).
 
 :- pce_end_class(goal_filter_item).
+
+%   query_state(+Text, -State)
+%
+%   State is `valid` or error(Message).
+
+query_state(Text, State) :-
+    catch(dd_query(Text, _, []), Error, true),
+    (   var(Error)
+    ->  State = valid
+    ;   query_error(Error, Message),
+        State = error(Message)
+    ).
+
+query_error(error(syntax_error(_), _), Message) =>
+    Message = "Syntax error in pattern".
+query_error(Error, Message) =>
+    message_to_string(Error, Message).
+
+apply_pattern(valid, @on, Text, FI) =>
+    send(FI, forward_filter, Text).
+apply_pattern(valid, _, _, FI) =>
+    send(FI, report, status, 'Press Return to find matching goals').
+apply_pattern(error(Message), @on, _, FI) =>
+    send(FI, report, warning, '%s', Message),
+    fail.
+apply_pattern(error(_), _, _, FI) =>
+    send(FI, report, status, 'Incomplete pattern').
 
 
                 /*******************************

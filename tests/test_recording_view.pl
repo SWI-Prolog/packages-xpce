@@ -809,6 +809,109 @@ filter_keys([P1,P2], View) :-
     wait_until(get(View, mode, wait_user)),
     current(View, P2).
 
+%   Patterns.  These are applied by Return.  The goals of the proof are
+%   matched, so the last argument is bound.
+
+test(pattern, [ Before-P1-B1 == [top,'1','2']-[top,'1','1.1','1.1.2']-['1.1.2'] ]) :-
+    browse(isort([4,1,2,3], _), pattern(Before, P1, B1), _).
+
+pattern(Before, P1, B1, View) :-
+    type_filter(View, "= insert(_,L,_), length(L,1)"),
+    paths(View, Before),
+    press_return(View),
+    paths(View, P1),
+    bold_paths(View, B1).
+
+%   Goals we find by going to them must also be compared to the pattern.
+
+test(pattern_move, [ P1-B1 == [top,'1','1.s','1.s.1']-['1.s.1'] ]) :-
+    browse(driver, pattern_move(P1, B1), _).
+
+pattern_move(P1, B1, View) :-
+    type_filter(View, "=@= num(_)"),
+    press_return(View),
+    ask(View, down),
+    ask(View, search),
+    wait_filter(View),
+    paths(View, P1),
+    bold_paths(View, B1).
+
+test(pattern_tabled, [ P1-B1 == [top,'2.1','2.1.2.1']-['2.1.2.1'] ]) :-
+    browse(no_win(1), pattern_tabled(P1, B1), _).
+
+pattern_tabled(P1, B1, View) :-
+    ask(View, source_typed(0'T)),
+    type_filter(View, "== win(2)"),
+    press_return(View),
+    paths(View, P1),
+    bold_paths(View, B1).
+
+%   An error keeps the goals we show and we can continue.
+
+test(pattern_error, [ P1-P2-P3 == [top,'1','2']-[top,'1','2']-[top,'2'] ]) :-
+    browse(isort([4,1,2,3], _), pattern_error(P1, P2, P3), _).
+
+pattern_error(P1, P2, P3, View) :-
+    filter_item(View, Item),
+    type_filter(View, "= insert(4"),
+    assertion(\+ send(Item, apply_filter, @on)),
+    paths(View, P1),
+    type_filter(View, "= insert(X,_,_), no_such_predicate(X)"),
+    press_return(View),
+    paths(View, P2),
+    type_filter(View, "= insert(4,_,_)"),
+    press_return(View),
+    paths(View, P3).
+
+%   The menu inserts the prefix and follows what is typed.
+
+test(filter_mode, [ Texts == ["foo", "= foo", "=@= foo", "foo"],
+                    Modes == [text, ==, text, =] ]) :-
+    browse(isort([1], _), filter_mode(Texts, Modes), _).
+
+filter_mode(["foo"|Texts], Modes, View) :-
+    filter_item(View, Item),
+    get(View, window, prolog_recording_filter, D),
+    get(D, member, mode, Menu),
+    type_filter(View, "foo"),
+    maplist(select_mode(Menu, Item), [=,=@=,text], Texts),
+    maplist(typed_mode(Menu, View), ["foo", "== f", "=.. f", "="], Modes).
+
+select_mode(Menu, Item, Mode, Text) :-
+    send(Menu, selection, Mode),
+    get(Menu, message, Message),
+    send(Message, forward, Mode),
+    get(Item, filter_text, Text).
+
+typed_mode(Menu, View, Text, Mode) :-
+    type_filter(View, Text),
+    get(Menu, selection, Mode).
+
+%   The tooltip of the menu explains the current mode
+
+test(filter_mode_help, [ Help == ['Goals whose text contains what you type',
+                                  'Goals that are equal'] ]) :-
+    browse(isort([1], _), filter_mode_help(Help), _).
+
+filter_mode_help([H1,H2], View) :-
+    get(View, window, prolog_recording_filter, D),
+    get(D, member, mode, Menu),
+    get(Menu, help_message, tag, H10),
+    get(H10, value, H1),
+    type_filter(View, "== f"),
+    get(Menu, help_message, tag, H20),
+    get(H20, value, Text),
+    sub_atom(Text, 0, 20, _, H2).
+
+filter_item(View, Item) :-
+    get(View, window, prolog_recording_filter, D),
+    get(D, member, filter, Item).
+
+press_return(View) :-
+    filter_item(View, Item),
+    send(Item, typed, 'RET'),
+    wait_filter(View).
+
 type_filter(View, Text) :-
     get(View, window, prolog_recording_filter, D),
     get(D, member, filter, Item),
