@@ -65,6 +65,7 @@
             ]).
 :- autoload(library(listing), [portray_clause/2]).
 :- autoload(library(pce_emacs), [start_emacs/0]).
+:- autoload(library(swi/pce_idg_viewer), [idg_scope/3]).
 
 /** <module> Browse recorded goals in the GUI tracer
 
@@ -216,16 +217,19 @@ find_key_predicates(_, State0, State) =>
 %   tables(+Which, +State, -Session, -Tables, +Options)
 
 tables(tabled, State, S, Tables, Options) =>
-    append(Options, [open(decisive),max_goals(100),max_depth(6)], Options1),
+    append(Options, [open(decisive),max_goals(100),max_depth(6),
+                     predicate(true)], Options1),
     dd_outline(State.session, S, Tables, Options1).
 tables(key, State, S, Tables, Options) =>
     append(Options,
            [ select(predicates(State.key_predicates)),
-             open(decisive),max_goals(100),max_depth(6)
+             open(decisive),max_goals(100),max_depth(6),
+             predicate(true)
            ], Options1),
     dd_outline(State.session, S, Tables, Options1).
 tables(undefined, State, S, Tables, Options) =>
-    append(Options, [undefined(true),open(undefined),max_depth(6)], Options1),
+    append(Options, [undefined(true),open(undefined),max_depth(6),
+                     predicate(true)], Options1),
     dd_outline(State.session, S, Tables, Options1).
 
 %   filter(+Text, +Scope, +State, -Result)
@@ -240,13 +244,15 @@ filter("", Scope, State, Result) =>
     Result = #{text:"", scope:Scope, callers:Callers}.
 filter(Text, Scope, State, Result) =>
     dd_move(path(Scope), State.session, Session),
-    dd_filter(text(Text), Session, Result0, [max_depth(6)]),
+    dd_filter(text(Text), Session, Result0,
+              [max_depth(6), predicate(true)]),
     Result = Result0.put(#{text:Text, scope:Scope}).
 
 callers(Session, Limit, Callers0, Callers) :-
     dd_path(Session, Path),
     children_limit(Callers0, Limit, Max),
-    dd_describe(Session, Description, [ max_children(Max), max_depth(6) ]),
+    dd_describe(Session, Description, [ max_children(Max), max_depth(6),
+                                        predicate(true) ]),
     Callers1 = [Description.put(#{path:Path, message:""})|Callers0],
     (   Path \== top,
         dd_move(up, Session, Up)
@@ -428,7 +434,8 @@ description(State, View, Description) :-
     dd_describe(Session, Description0,
                 [ max_children(State.limit),
                   max_answers(1),
-                  max_depth(6)
+                  max_depth(6),
+                  predicate(true)
                 ]),
     node_style(Description0, Style),
     dd_current_children(Session, Children),
@@ -599,6 +606,24 @@ goal_term(Path, Goal) :-
     dd_move(path(Path), State.session, Session),
     dd_current(Session, Node),
     dd_goal(Node, Goal).
+
+%   predicate_source(+PI, -File)
+%
+%   File is the loaded file that defines PI.  If the definition is in an
+%   included file this is the file that includes it.  Fails for predicates
+%   from the boot files as we have no call graph for these.
+
+predicate_source(M:Name/Arity, File) :-
+    functor(Head, Name, Arity),
+    (   source_file(M:Head, File)
+    ->  true
+    ;   predicate_property(M:Head, file(File))
+    ),
+    source_file(File).
+
+incremental(M:Name/Arity) :-
+    functor(Head, Name, Arity),
+    predicate_property(M:Head, incremental).
 
 %!  residual_program(+Path, -Clauses) is semidet.
 %
@@ -882,6 +907,26 @@ residual(F, Path:[name]) :->
             send(F, report, warning, '%s', Message)
         )
     ;   send(F, report, warning, 'This goal is not undefined')
+    ).
+
+dependencies(F, Path:name) :->
+    "Show the incremental dependencies of the predicate of a goal"::
+    get(F, member, stack, Tree),
+    goal_predicate(Tree, Path, PI),
+    get(F, thread, Thread),
+    (   idg_scope(Thread, PI, Scope)
+    ->  send(@prolog_ide, idg_viewer, Scope, PI)
+    ;   send(F, report, warning,
+             'This predicate has no incremental dependencies')
+    ).
+
+file_call_graph(F, Path:name) :->
+    "Show the predicate of a goal in the call graph of its file"::
+    get(F, member, stack, Tree),
+    goal_predicate(Tree, Path, PI),
+    (   predicate_source(PI, File)
+    ->  send(@prolog_ide, xref, File, PI)
+    ;   send(F, report, warning, 'This predicate has no source')
     ).
 
 refresh_bindings(F) :->
@@ -1252,7 +1297,15 @@ popup(T, Id:name, Popup:popup) :<-
                           condition := message(T, undefined, Id)),
                 menu_item(show_all_calls,
                           message(View, search, Id),
-                          condition := message(T, can_search, Id)),
+                          condition := message(T, can_search, Id),
+                          end_group := @on),
+                menu_item(show_file_call_graph,
+                          message(View, file_call_graph, Id),
+                          condition := message(T, has_source, Id)),
+                menu_item(show_dependencies,
+                          message(View, dependencies, Id),
+                          condition := message(T, incremental, Id),
+                          end_group := @on),
                 menu_item(view_goal,
                           message(View, view_goal, Id)),
                 menu_item(copy_goal,
@@ -1276,6 +1329,20 @@ can_search(T, Id:name) :->
     "True if we can ask for all calls made by this goal"::
     goal_description(T, Id, Description),
     Description.kind \== call.
+
+has_source(T, Id:name) :->
+    "True if the predicate of the goal is defined in a file"::
+    goal_predicate(T, Id, PI),
+    predicate_source(PI, _).
+
+incremental(T, Id:name) :->
+    "True if the predicate of the goal is incremental"::
+    goal_predicate(T, Id, PI),
+    incremental(PI).
+
+goal_predicate(T, Id, PI) :-
+    goal_description(T, Id, Description),
+    get_dict(predicate, Description, PI).
 
 goal_text(T, Id:name, Text:prolog) :<-
     "Text of a goal"::

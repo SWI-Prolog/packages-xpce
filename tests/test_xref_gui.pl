@@ -350,6 +350,41 @@ test(structure, [condition(has_dot), [Shown, File] == [structure, File]]) :-
     get(W, file, File),
     free(T).
 
+%   The marked predicate is shown with a star, also if it is hidden in a
+%   group of the summary, and remains so if the window is updated.
+
+test(structure_mark, [condition(has_dot),
+                      Stars == [true,true,true,false]]) :-
+    module_property(test_xref_gui, file(File)),
+    PI = test_xref_gui:tip_callee/0,
+    new(T, xref_tool),
+    send(T, file_structure, File, structure, PI),
+    pce_xref_gui:tabbed(T, workspaces, Tabs),
+    get(Tabs, member, structure, W),
+    marked(W, PI, S1),
+    send(T, file_structure, File, overview, PI),
+    marked(W, PI, S2),
+    send(W, update),
+    marked(W, PI, S3),
+    send(T, file_structure, File),
+    marked(W, PI, S4),
+    Stars = [S1,S2,S3,S4],
+    free(T).
+
+marked(W, PI, Marked) :-
+    send(W, finish_transition),
+    get(W, ids, Ids),
+    (   memberchk(Id-PI, Ids),
+        get(W?xdot, member, star, Star),
+        get(W?xdot, member, Id, Node),
+        get(Star?area, center, point(SX,SY)),
+        get(Node?area, center, point(NX,NY)),
+        abs(SX-NX) =< 2,
+        abs(SY-NY) =< 2
+    ->  Marked = true
+    ;   Marked = false
+    ).
+
 test(structure_tab, [condition(has_dot),
                      Labels == ['test_xref_gui.pl: call graph',
                                 'test_xref_gui.pl: summary']]) :-

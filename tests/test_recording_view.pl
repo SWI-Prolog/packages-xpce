@@ -89,6 +89,10 @@ move(3, 4).
 
 :- dynamic counter/1.
 
+:- dynamic([inc_data/1], [incremental(true)]).
+inc_data(1).
+inc_plain(X) :- inc_data(X).
+
 effect(X) :- retractall(counter(_)), assertz(counter(1)), num(X), X > 1.
 
 %   browse(:Goal, :User, -Result)
@@ -217,6 +221,7 @@ bindings(View, Text) :-
     atomic_list_concat(Values, ' ', Text).
 
 text_goal(X) :- atom_length(X, _).
+boot_goal :- print_message(silent, test).
 
 unbound_goal(X) :- no_value(X).
 no_value(_).
@@ -708,6 +713,40 @@ search(P1, P2, Label, View) :-
     get(Tree, node, '1.s', Node),
     get(Node?image?label, value, Label0),
     unqualified(Label0, Label).
+
+%   Conditions for opening other tools on the predicate of a goal.  A
+%   negated goal is about the predicate that is negated.
+
+test(tools, [ Tools == ['1'-(test_recording_view:inc_data/1)-true-true] ]) :-
+    browse(inc_plain(_), tools(Tools), _).
+test(tools, [ Tools == ['1'-(test_recording_view:num/1)-true-false,
+                        '2'-(test_recording_view:win/1)-true-false] ]) :-
+    browse(no_win(1), tools(Tools), _).
+test(tools, [ Tools == ['1'-(system:atom_length/2)-false-false] ]) :-
+    browse(text_goal(a), tools(Tools), _).
+
+test(tools, [ Tools == ['1'-('$messages':print_message/2)-false-false] ]) :-
+    browse(boot_goal, tools(Tools), _).
+
+tools(Tools, View) :-
+    get(View, member, stack, Tree),
+    get(Tree, node, top, Node),
+    get(Node?sons, map, @arg1?identifier, Chain),
+    chain_list(Chain, Ids),
+    findall(Id-PI-Source-Inc,
+            ( member(Id, Ids),
+              prolog_recording:goal_predicate(Tree, Id, PI),
+              truth(send(Tree, has_source, Id), Source),
+              truth(send(Tree, incremental, Id), Inc)
+            ), Tools).
+
+:- meta_predicate truth(0, -).
+
+truth(Goal, Truth) :-
+    (   call(Goal)
+    ->  Truth = true
+    ;   Truth = false
+    ).
 
 test(search_popup, [ Path-Yes == '1.s'-['1'] ]) :-
     browse(driver, search_popup(Path, Yes), _).
