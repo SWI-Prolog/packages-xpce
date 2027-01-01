@@ -225,6 +225,8 @@ class_variable(frame_style,     style*, style(background := debug_port_frame),
                "Style for a frame selected in the stack").
 
 variable(source,        'name|emacs_buffer*', get, "Currently shown source").
+variable(quiet,         bool := @off, get,
+         "Do not report what the caret is on").
 
 initialise(V) :->
     send(V, send_super, initialise),
@@ -252,6 +254,23 @@ set_margin_width(V) :-
     get(Font, height, H),
     MarginWidth is H,
     send(V, margin_width, MarginWidth).
+
+:- pce_group(report).
+
+%       The editor tells what the caret is on.  That is what we want if the
+%       user moves the caret, but not if the debugger does so to show some
+%       source: the status is about the goal.
+
+report(V, Kind:name, Fmt:[char_array], Args:any ...) :->
+    "Report, unless it is the debugger that moves the caret"::
+    (   Kind == status,
+        get(V, quiet, @on)
+    ->  true
+    ;   Msg =.. [report, Kind, Fmt|Args],
+        send_super(V, Msg)
+    ).
+
+:- pce_group(source).
 
 lost_text_buffer(V) :->
     "The textbuffer has been destroyed, replace by a new one"::
@@ -375,8 +394,8 @@ check_modified(V) :->
 
 show_range(V, File:'name|emacs_buffer', From:int, To:int, Style:name) :->
     "Show indicated region using Style"::
-    send(V, source, File),
-    send(V, caret, To),
+    quietly(V, send(V, source, File)),
+    quietly(V, send(V, caret, To)),
     get(V, container, prolog_execution_view, Tracer),
     ignore(send(Tracer, send_hyper, fragment, free)),
     send(V, mark_range, From, To, Style),
@@ -419,7 +438,7 @@ fragment_at(V, Ev, F) :-
 show_line(V, File:'name|emacs_buffer', Line:int, Style:name) :->
     "Show numbered line"::
     debug(gtrace(source), 'Show ~w:~w, style = ~w', [File, Line, Style]),
-    send(V, source, File),
+    quietly(V, send(V, source, File)),
     get(V, text_buffer, TB),
     get(TB, scan, 0, line, Line - 1, start, SOL),
     get(TB, scan, SOL, line, 0, end, EOL),
@@ -436,6 +455,18 @@ listing(V, Module:name, Predicate:name, Arity:int) :->
                        close(Fd)).
 
 :- pce_end_class.
+
+%!  quietly(+View, :Goal) is semidet.
+%
+%   Run once(Goal) without reporting what the caret is on.
+
+:- meta_predicate quietly(+, 0).
+
+quietly(V, Goal) :-
+    setup_call_cleanup(
+        send(V, slot, quiet, @on),
+        once(Goal),
+        send(V, slot, quiet, @off)).
 
                  /*******************************
                  *      BUFFER MANAGEMENT       *

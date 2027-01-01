@@ -239,6 +239,25 @@ true(_).
 
 test(tab_label, [ Label-Next == 'num(1)'-'num(2)' ]) :-
     browse(num(_), tab_label(Label, Next), _).
+%   The status line tells about the goal until the user moves the caret.
+
+test(caret_status, [ Shown-Clicked == 'True'-'Variable' ]) :-
+    browse(isort([2,1], _), caret_status(Shown, Clicked), _).
+
+caret_status(Shown, Clicked, View) :-
+    status(View, Shown),
+    get(View, source, V),
+    send(V?editor, auto_colourise_buffer),
+    get(V, text_buffer, TB),
+    get(TB, find, 0, 'insert(H, L0', 1, start, Start),
+    Caret is Start+7,                   % H
+    send(V?editor, caret, Caret),
+    status(View, Clicked).
+
+status(View, Text) :-
+    get(View?frame?status_dialog, member, reporter, Label),
+    get(Label?selection, value, Text).
+
 test(tab_label_failed, Label == 'big(_)') :-
     browse(big(_), tab_label(Label), _).
 
