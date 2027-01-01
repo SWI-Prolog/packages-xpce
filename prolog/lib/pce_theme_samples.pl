@@ -82,6 +82,8 @@ sample(ui_accelerator,          accelerator,    'Accelerator key of a label').
 sample(ui_accent,               toggle,         'A switch that is on').
 sample(ui_accent,               text_item,      'Focus ring of a text field').
 sample(ui_accent,               tabs,           'The current tab').
+sample(ui_annotation,           annotation,     'Text behind a line of an editor').
+sample(ui_annotation_background, annotation,    'Text behind a line of an editor').
 sample(ui_button_background,    button,         'Face of a button').
 sample(ui_button_background,    choice,         'Segmented choice').
 sample(ui_button_foreground,    button,         'Label of a button').
@@ -221,6 +223,10 @@ build(placeholder, TI) :-
     send(TI, show_label, @off),
     send(TI, placeholder, 'Search…'),
     send(TI, length, 20).
+build(annotation, E) :-
+    code_editor('foo(X) :-\n    bar(X).', E),
+    get(E, text_buffer, TB),
+    new(_, annotation_fragment(TB, 4, 1, 'X = 1')).
 build(tabs, T) :-
     new(T, tab_stack),
     send(T, append, new(T1, tab(first))),

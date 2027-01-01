@@ -1620,17 +1620,34 @@ event(M, Ev:event) :->
             get(Chain, find,
                 message(@arg1, event, Ev), _)
     ;   send(Ev, is_popup),         % show fragment popup (if any)
-        get(M?text_image, index, Caret),
-        get(M?text_buffer, find_all_fragments,
-            message(@arg1, overlap, Caret),
-            Fragments),
-        send(Fragments, sort, ?(@arg1?length, compare, @arg2?length)),
-        get(Fragments, find, message(@arg1, has_get_method, popup), F),
-        get(F, popup, P), P \== @nil,
+        popup_fragment(M, Ev, F, P),
         new(G, popup_gesture(P)),
         send(G, context, F),        % make fragment available as @arg1
         send(G, event, Ev)
     ).
+
+%       Find the fragment at an event that has a popup.  This is the
+%       annotation behind the line or the shortest fragment.
+
+popup_fragment(M, Ev, F, P) :-
+    get(M?text_image, annotation, Ev, F),
+    fragment_popup(F, P),
+    !.
+popup_fragment(M, Ev, F, P) :-
+    get(M?text_image, index, Ev, Caret),
+    get(M?text_buffer, find_all_fragments,
+        message(@arg1, overlap, Caret),
+        Fragments),
+    send(Fragments, sort, ?(@arg1?length, compare, @arg2?length)),
+    chain_list(Fragments, List),
+    member(F, List),
+    fragment_popup(F, P),
+    !.
+
+fragment_popup(F, P) :-
+    send(F, has_get_method, popup),
+    get(F, popup, P),
+    P \== @nil.
 
 
                  /*******************************

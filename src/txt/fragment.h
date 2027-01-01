@@ -37,6 +37,9 @@
 
 /* Functions defined in txt/fragment.c */
 
+COMMON(status)	initialiseFragment(Fragment f, TextBuffer tb, Int s, Int l,
+				   Name style);
+COMMON(status)	unlinkFragment(Fragment f);
 COMMON(status)	makeClassFragment(Class class);
 
 #endif /*XPCE_TXT_FRAGMENT_H_INCLUDED*/

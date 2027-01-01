@@ -85,6 +85,7 @@ initialiseTextBuffer(TextBuffer tb, CharArray ca)
   assign(tb, editors,	     newObject(ClassChain, EAV));
   assign(tb, generation,     ZERO);
   assign(tb, lsp_changes,    NIL);
+  assign(tb, annotations,    NIL);
   obtainClassVariablesObject(tb);	/* dubious: subclassing? */
 
   tb->undo_buffer = NULL;
@@ -3034,6 +3035,8 @@ static vardecl var_textBuffer[] =
      NAME_modified, "Indicate change-generation"),
   IV(NAME_lspChanges, "[chain]*", IV_NONE,
      NAME_modified, "Collect LSP change events"),
+  IV(NAME_annotations, "chain*", IV_GET,
+     NAME_fragment, "The annotation_fragments of the text"),
   IV(NAME_changedStart, "alien:int", IV_NONE,
      NAME_repaint, "Start of changes since last repaint"),
   IV(NAME_changedEnd, "alien:int", IV_NONE,

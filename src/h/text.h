@@ -63,6 +63,7 @@ NewClass(text_buffer)
   BoolObj	indent_tabs;		/* Indent with tabs? */
   Int		generation;		/* Increments on each change */
   Chain		lsp_changes;		/* Collect change events */
+  Chain		annotations;		/* annotation_fragments or @nil */
 					/* start private data */
   intptr_t	changed_start;		/* start of changed region */
   intptr_t	changed_end;		/* end of changed region */
@@ -83,14 +84,25 @@ End;
 #define FRAG_INCLUDES_START	0x1	/* <-start is included */
 #define FRAG_INCLUDES_END	0x2	/* <-end is included */
 
-NewClass(fragment)
-  TextBuffer	textbuffer;		/* text buffer fragment associated */
-  Fragment	next;			/* next fragment */
-  Fragment	prev;			/* previous fragment */
-  Name		style;			/* style of fragment (via editor) */
-  intptr_t	start;			/* start of fragment */
-  intptr_t	length;			/* length of fragment (> 0) */
+#define ABSTRACT_FRAGMENT \
+  TextBuffer	textbuffer;		/* text buffer fragment associated */ \
+  Fragment	next;			/* next fragment */ \
+  Fragment	prev;			/* previous fragment */ \
+  Name		style;			/* style of fragment (via editor) */ \
+  intptr_t	start;			/* start of fragment */ \
+  intptr_t	length;			/* length of fragment (> 0) */ \
   intptr_t	attributes;		/* FRAG_... */
+
+NewClass(fragment)
+  ABSTRACT_FRAGMENT
+End;
+
+NewClass(annotation_fragment)
+  ABSTRACT_FRAGMENT
+  CharArray	markup;			/* Shown behind the line */
+  FontObj	font;			/* Font or @default */
+  Colour	colour;			/* Colour or @default */
+  Any		background;		/* Colour, @nil or @default */
 End;
 
 NewClass(style)
@@ -264,6 +276,7 @@ struct text_line
   short		allocated;		/* Size of chars array */
   int		changed;		/* Line has been changed? */
   int		ends_because;		/* END_WRAP; END_EOF; END_NL */
+  bool		annotated;		/* Line shows annotations */
   TextChar	chars;			/* Character descriptions */
 };
 

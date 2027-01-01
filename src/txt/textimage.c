@@ -37,6 +37,8 @@
 #include <h/graphics.h>
 #include <h/text.h>
 #include <h/charwidth.h>
+#include <txt/annotation.h>
+#include <txt/textbuffer.h>
 #include <txt/textimage.h>
 #include <evt/event.h>
 #include <gra/colour.h>
@@ -117,6 +119,8 @@ static void	copy_line_attributes(TextLine from, TextLine to);
 static void	copy_line_chars(TextLine from, int start, TextLine to);
 static void	ascent_and_descent_graphical(Graphical gr, int *, int *);
 static void	ascent_and_descent_image(Image im, int *, int *);
+static int	line_annotations(TextImage ti, TextLine l,
+				 AnnotationFragment *found, int max);
 
 
 		/********************************
@@ -201,6 +205,7 @@ ensure_lines_screen(TextScreen s, int lines)
       new[n].changed = 0;
       new[n].start = -1;
       new[n].y = -1;
+      new[n].annotated = false;
     }
 
     if ( s->lines )
@@ -596,9 +601,12 @@ do_fill_line(TextImage ti, TextLine l, long index)
 static long
 fill_line(TextImage ti, int line, long int index, short int y)
 { TextLine l;
+  bool after_eof;
 
   ensure_lines_screen(ti->map, line+1);
   l = &ti->map->lines[line];
+					/* Lines below the text */
+  after_eof = line > 0 && (l[-1].ends_because & END_EOF);
 
   if ( l->start == index && l->changed < 0 &&
        (l->end < ti->change_start || l->start >= ti->change_end) )
@@ -613,7 +621,10 @@ fill_line(TextImage ti, int line, long int index, short int y)
   { l->y = y;
     l->changed = 0;
 
-    return do_fill_line(ti, l, index);
+    index = do_fill_line(ti, l, index);
+    l->annotated = !after_eof && line_annotations(ti, l, NULL, 1) > 0;
+
+    return index;
   } else
   { static struct text_line tmp;
     long idx;
@@ -624,6 +635,10 @@ fill_line(TextImage ti, int line, long int index, short int y)
     }
 
     idx = do_fill_line(ti, &tmp, index);
+    tmp.annotated = !after_eof && line_annotations(ti, &tmp, NULL, 1) > 0;
+    if ( l->annotated || tmp.annotated )
+      l->changed = 0;			/* We do not know what changed */
+    l->annotated    = tmp.annotated;
     l->start        = tmp.start;
     l->end          = tmp.end;
     l->ends_because = tmp.ends_because;
@@ -898,6 +913,270 @@ paint_attributes(TextImage ti, TextLine l, int from, int to, Colour c)
 }
 
 
+		 /*******************************
+		 *	   ANNOTATIONS		*
+		 *******************************/
+
+#define MAX_LINE_ANNOTATIONS 32
+#define MIN_ANNOTATION_WIDTH 3		/* Characters */
+#define MIN_SHARED_ANNOTATION_WIDTH 12	/* If there are others */
+
+/**
+ * Find the annotations to be shown behind a line, ordered by position.  If
+ * a line of the text is wrapped, annotations are behind the last part.
+ *
+ * @param found is filled with the annotations.  If NULL, only count them.
+ * @param max is the maximum number to find
+ * @return the number of annotations found
+ */
+
+static int
+line_annotations(TextImage ti, TextLine l, AnnotationFragment *found, int max)
+{ TextBuffer tb;
+  intptr_t from, to;
+  int count = 0;
+  AnnotationFragment a;
+
+  if ( !instanceOfObject(ti->text, ClassEditor) )
+    return 0;
+  tb = ((Editor)ti->text)->text_buffer;
+  if ( isNil(tb) || isNil(tb->annotations) || emptyChain(tb->annotations) )
+    return 0;
+  if ( (l->ends_because & END_WRAP) && !(l->ends_because & END_CUT) )
+    return 0;
+
+  for(from = l->start; from > 0 && fetch_textbuffer(tb, from-1) != '\n'; )
+    from--;
+  to = l->end;
+  if ( (l->ends_because & END_EOF) )
+    to++;				/* includes the end of the text */
+
+  for_chain(tb->annotations, a,
+	    { intptr_t i = annotation_index(a);
+
+	      if ( i >= from && i < to && count < max )
+	      { if ( found )
+		{ int n = count;
+
+		  for( ; n > 0 && annotation_index(found[n-1]) > i; n-- )
+		    found[n] = found[n-1];
+		  found[n] = a;
+		}
+		count++;
+	      }
+	    });
+
+  return count;
+}
+
+
+/* Position of an annotation.  The box is `pad' wider than the text at both
+ * sides to make the background visible.
+ */
+
+typedef struct annotation_box
+{ AnnotationFragment annotation;
+  double x;				/* Left of the box */
+  double w;				/* Width of the box */
+  double pad;				/* Space before and after the text */
+  markup_spec markup;			/* How to draw the text */
+} annotation_box;
+
+
+/**
+ * Divide the space if the boxes do not fit.  Boxes that need less than an
+ * equal share keep their width and the others get an equal part of the
+ * remaining space.  If this makes the boxes too small to be useful we remove
+ * the last ones.
+ *
+ * @param space is the available width
+ * @param ex is the space between two boxes
+ * @return the number of boxes that are visible
+ */
+
+static int
+share_annotation_space(annotation_box *boxes, int count, double space, int ex)
+{ for(; count > 0; count--)
+  { double left = space - (count-1)*ex;
+    double share = left/count;
+    double min = ex*(count == 1 ? MIN_ANNOTATION_WIDTH+1
+				: MIN_SHARED_ANNOTATION_WIDTH);
+    bool changed;
+
+    do					/* find the share for wide boxes */
+    { double used = 0.0;
+      int wide = 0;
+
+      for(int i=0; i<count; i++)
+      { if ( boxes[i].w > share )
+	  wide++;
+	else
+	  used += boxes[i].w;
+      }
+
+      changed = false;
+      if ( wide == 0 )
+	return count;			/* all fit */
+      if ( (left-used)/wide > share+0.5 )
+      { share = (left-used)/wide;
+	changed = true;
+      }
+    } while( changed );
+
+    if ( share >= min )
+    { for(int i=0; i<count; i++)
+      { annotation_box *b = &boxes[i];
+
+	if ( b->w > share )
+	{ b->w = share;
+	  b->markup.width = share - 2*b->pad;
+	  b->markup.ellipsize = NAME_end;
+	}
+      }
+
+      return count;
+    }
+  }
+
+  return 0;
+}
+
+
+/**
+ * Compute the boxes of the annotations between the end of the text and the
+ * right margin.  Annotations that do not fit are cut by Pango.
+ *
+ * @param boxes is an array of MAX_LINE_ANNOTATIONS boxes
+ * @return the number of boxes that are visible
+ */
+
+static int
+layout_annotations(TextImage ti, TextLine l, annotation_box *boxes)
+{ AnnotationFragment found[MAX_LINE_ANNOTATIONS];
+  int count;
+  int visible = 0;
+
+  if ( !l->annotated || l->length == 0 || !(l->ends_because & END_NL) )
+    return 0;				/* END_NL: there is no space */
+
+  if ( (count=line_annotations(ti, l, found, MAX_LINE_ANNOTATIONS)) > 0 )
+  { TextChar nl = &l->chars[l->length-1];
+    int ex = c_width('x', nl->font);
+    double pad = ex/2;
+    double x = nl->x + 2*ex - pad;
+    double space = ti->w - TXT_X_MARGIN - x;
+
+    for(int i=0; i<count; i++)
+    { AnnotationFragment a = found[i];
+      annotation_box *b = &boxes[visible];
+      double w, h;
+
+      *b = (annotation_box)
+	{ .annotation = a,
+	  .pad = pad,
+	  .markup = { .markup = a->markup,
+		      .font = isDefault(a->font) ? nl->font : a->font,
+		      .width = 0.0,
+		      .alignment = NAME_left,
+		      .ellipsize = NAME_none }
+	};
+
+      if ( r_markup_extents(&b->markup, &w, &h) )
+      { b->w = w+2*pad;
+	visible++;
+      }
+    }
+
+    visible = share_annotation_space(boxes, visible, space, ex);
+    for(int i=0; i<visible; i++)
+    { boxes[i].x = x;
+      x += boxes[i].w + ex;
+    }
+  }
+
+  return visible;
+}
+
+
+/* Annotations are translucent and have their own background to tell them
+ * from the text.
+ */
+
+static void
+paint_annotations(TextImage ti, TextLine l)
+{ annotation_box boxes[MAX_LINE_ANNOTATIONS];
+  int count = layout_annotations(ti, l, boxes);
+
+  if ( count > 0 )
+  { TextChar nl = &l->chars[l->length-1];
+    Num opacity = getClassVariableValueObject(ti, NAME_annotationOpacity);
+    double alpha = opacity ? valNum(opacity) : 1.0;
+
+    d_clip((int)nl->x, l->y, ti->w - TXT_X_MARGIN - (int)nl->x, l->h);
+    for(int i=0; i<count; i++)
+    { annotation_box *b = &boxes[i];
+      AnnotationFragment a = b->annotation;
+      Any bg = a->background;
+      Any old;
+
+      if ( isDefault(bg) )
+	bg = getClassVariableValueObject(ti, NAME_annotationBackground);
+      if ( bg && notNil(bg) )
+      { double old_pen = r_thickness(0);
+
+	r_box((int)b->x, l->y+1, (int)b->w, l->h-2, (int)b->pad, bg);
+	r_thickness(old_pen);
+      }
+
+      old = r_colour(isDefault(a->colour)
+		     ? getClassVariableValueObject(ti, NAME_annotationColour)
+		     : (Any)a->colour);
+      if ( alpha < 1.0 )
+	r_push_group();
+      r_markup(&b->markup, b->x + b->pad,
+	       l->y + l->base - r_markup_baseline(&b->markup));
+      if ( alpha < 1.0 )
+	r_pop_group_with_alpha(alpha);
+      r_colour(old);
+    }
+    d_clip_done();
+  }
+}
+
+
+/**
+ * Find the annotation shown at the location of an event.
+ */
+
+static AnnotationFragment
+getAnnotationTextImage(TextImage ti, EventObj ev)
+{ Int X, Y;
+  int x, y;
+
+  ComputeGraphical(ti);
+  get_xy_event(ev, ti, ON, &X, &Y);
+  x = valInt(X);
+  y = valInt(Y);
+
+  for(int line=0; line < ti->map->length; line++)
+  { TextLine l = &ti->map->lines[line + ti->map->skip];
+
+    if ( y >= l->y && y < l->y + l->h )
+    { annotation_box boxes[MAX_LINE_ANNOTATIONS];
+      int count = layout_annotations(ti, l, boxes);
+
+      for(int i=0; i<count; i++)
+      { if ( x >= boxes[i].x && x < boxes[i].x + boxes[i].w )
+	  answer(boxes[i].annotation);
+      }
+      break;
+    }
+  }
+
+  fail;
+}
+
+
 #define PutBuf(c) if ( (size_t)((char*)out-(char*)buf) < sizeof(buf) ) *out++ = (c)
 
 static void
@@ -941,6 +1220,7 @@ paint_line(TextImage ti, Area a, TextLine l, int from, int to)
   cx = (from == 0 ? pen : l->chars[from].x);
   cw = (to >= l->length ? rmargin : l->chars[to].x) - cx;
   r_clear(cx, l->y, cw, l->h);
+  bool at_end = (to >= l->length);
 
   { TextChar last = &l->chars[to-1];
 
@@ -1144,6 +1424,8 @@ paint_line(TextImage ti, Area a, TextLine l, int from, int to)
   }
 
   t_underline(NIL, 0, 0, 0, NIL);
+  if ( at_end )
+    paint_annotations(ti, l);
 }
 
 
@@ -1786,6 +2068,7 @@ copy_line_attributes(TextLine from, TextLine to)
   to->base   = from->base;
   to->length = from->length;
   to->w      = from->w;
+  to->annotated = from->annotated;
 }
 
 
@@ -2662,6 +2945,9 @@ static getdecl get_textImage[] =
      NAME_area, "Height of the image"),
   GM(NAME_width, 0, "int", NULL, getWidthTextImage,
      NAME_area, "Width of the image"),
+  GM(NAME_annotation, 1, "annotation_fragment", "event",
+     getAnnotationTextImage,
+     NAME_event, "Annotation behind a line at event"),
   GM(NAME_index, 1, "int", "event", getIndexTextImage,
      NAME_event, "Character index from event (position)"),
   GM(NAME_line, 1, "int", "int", getLineTextImage,
@@ -2686,6 +2972,12 @@ static classvardecl rc_textImage[] =
      "Background colour for the text"),
   RC(NAME_accentColour, "colour", "ui_accent",
      "Colour of the outline if the editor or list has the focus"),
+  RC(NAME_annotationBackground, "colour*", "ui_annotation_background",
+     "Background for annotations behind a line"),
+  RC(NAME_annotationColour, "colour", "ui_annotation",
+     "Colour for annotations behind a line"),
+  RC(NAME_annotationOpacity, "0.0..1.0", "0.7",
+     "Opacity of the text of annotations behind a line"),
   RC(NAME_borderColour, "colour", "ui_separator",
      "Colour of the outline if <-elevation is not @nil"),
   RC(NAME_elevation, "elevation*", "1",

@@ -34,6 +34,7 @@ bold font:
 @see editor-selected_fragment
 @see editor-margin
 @see class style
+@see class annotation_fragment
 @see editor-selected_fragment_style
 @see editor-styles
 @see editor->selected_fragment
