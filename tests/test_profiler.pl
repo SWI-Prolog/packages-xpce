@@ -270,11 +270,13 @@ test(recursive_edge_tooltip, Tooltip == "p/1 calls itself\nCalls: 7") :-
     free(F).
 
 %   Changing a limit of the call graph in the class variable editor
-%   draws the graph again.  It is not shown, so it is only marked to
-%   be drawn when it is.
+%   draws the graph again.  If it is not shown, it is only marked to be
+%   drawn when it is.
 
 test(limit_changed, Stale == @on) :-
     profiler(F),
+    get(F, window, prof_tabs, Tabs),
+    send(Tabs, on_top, details),
     get(F, window, prof_graph, G),
     get(F, node_data, user:p/1, Data),
     send(G, slot, node, Data),

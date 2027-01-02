@@ -2220,6 +2220,21 @@ test(the_tab_is_named_after_it, true(Label == 'SWI-Prolog -- Profile')) :-
     send(Frame, current_pane, F),
     get(Frame, label, Label).
 
+test(the_tab_is_named_after_the_goal,
+     Labels == [ 'SWI-Prolog -- profile(p(A,_,A))',
+                 'SWI-Prolog -- profile(m:q)'
+               ]) :-
+    findall(Label,
+            ( member(Goal, [user:p(X,_,X), m:q]),
+              no_frames,
+              stored_profile(Data0),
+              Data = Data0.put(summary/goal, Goal),
+              pce_profile:show_profile(Data),
+              get(@prolog_ide, tool, prof_frame, F),
+              get(F?frame, label, Label)
+            ),
+            Labels).
+
 test(its_menu_reaches_the_bar_of_the_window_it_is_in,
      Items == [sort_cumulative, sort_flat, measure, show_values_as, help]) :-
     no_frames,
@@ -2315,12 +2330,12 @@ test(so_the_grip_sits_in_the_corner_of_the_window_it_is_on) :-
     get(Grip, area, area(_, GY, _, _)),
     GY < 8.
 
-%       The details, the call graph and the call tree are tabs on the
+%       The call graph, the call tree and the details are tabs on the
 %       right.  The graph takes graphviz, and is only drawn while its tab
 %       is on top.
 
 test(the_details_and_graph_are_tabs_of_its_right_window,
-     Names == [details, call_graph, call_tree]) :-
+     Names == [call_graph, call_tree, details]) :-
     no_frames,
     profiler(F),
     get(F, window, prof_tabs, T),
@@ -2329,9 +2344,21 @@ test(the_details_and_graph_are_tabs_of_its_right_window,
 
 test(the_graph_waits_until_it_can_be_seen, Stale == @on) :-
     no_frames,
-    profiler(F),
+    profiler(F, Data),
+    get(F, window, prof_tabs, T),
+    send(T, on_top, details),
+    Data.nodes = [Node|_],
+    send(F, details, Node),
     get(F, window, prof_graph, G),
     get(G, stale, Stale).
+
+%       In a window of its own there must be room for the call graph.
+
+test(its_window_has_room_for_the_graph, true((W >= 400, H >= 400))) :-
+    no_frames,
+    profiler(F),
+    get(F, window, prof_tabs, T),
+    get(T, size, size(W, H)).
 
 test(the_graph_is_drawn_when_its_tab_comes_on_top,
      [ condition(has_dot),

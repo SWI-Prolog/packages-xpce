@@ -140,6 +140,7 @@ variable(allocated,        int := 0, get, "Global stack allocated").
 variable(discarded,        int := 0, get, "Global stack discarded").
 variable(gc_reclaimed,     int := 0, get, "Global stack reclaimed by GC").
 variable(gc_count,         int := 0, get, "Garbage collections").
+variable(goal,             prolog*, get, "Goal that was profiled, if known").
 variable(components,       prolog, none,
          "Cached strongly connected components of the call graph").
 
@@ -162,9 +163,33 @@ initialise(F) :->
                  *             PANE             *
                  *******************************/
 
-pane_label(_F, Label:name) :<-
-    "What my tab is called"::
-    Label = 'Profile'.
+pane_label(F, Label:name) :<-
+    "What my tab is called: the profiled goal if it is known"::
+    get(F, goal, Goal),
+    (   Goal == @nil
+    ->  Label = 'Profile'
+    ;   goal_label(Goal, Label)
+    ).
+
+%   goal_label(:Goal, -Label) is det.
+%
+%   Label is the call to profile/1 for Goal.  Large terms are
+%   abbreviated.
+
+goal_label(Goal0, Label) :-
+    copy_term_nat(Goal0, Goal1),
+    strip_module(Goal1, M, Plain),
+    (   M == user
+    ->  Goal = Plain
+    ;   Goal = M:Plain
+    ),
+    numbervars(Goal, 0, _, [singletons(true)]),
+    format(atom(Label), '~W',
+           [ profile(Goal),
+             [ quoted(true), portray(true), numbervars(true),
+               max_depth(10), max_text(40)
+             ]
+           ]).
 
 menu_bar_key(_F, Key:name) :<-
     "Every profile asks for the same menu bar"::
@@ -238,6 +263,11 @@ load_profile(F, ProfData0:[prolog]) :->
     send(F, slot, discarded, Summary.get(discarded, 0)),
     send(F, slot, gc_reclaimed, Summary.get(gc_reclaimed, 0)),
     send(F, slot, gc_count, Summary.get(gc_count, 0)),
+    send(F, slot, goal, Summary.get(goal, @nil)),
+    (   get(F, pane_frame, Frame)       % I was labelled when I was opened
+    ->  ignore(send(Frame, update_tab_label))
+    ;   true
+    ),
     get(F, window, prof_browser, B),
     send(F, report, progress, 'Loading profile data ...'),
     send(B, load_profile, ProfData.nodes),
@@ -1134,11 +1164,27 @@ it stale, and it is drawn when its tab comes up.
 :- pce_begin_class(prof_tabs, tabbed_window,
                    "Details and call graph of the current node").
 
+%!  .size
+%
+%   Size of the call graph, call tree and details if the profiler opens
+%   in a window of its own.
+
+class_variable(size, size, size(800,600), "Initial size").
+
 initialise(W) :->
     send_super(W, initialise),
-    send(W, append, new(prof_details), details),
     send(W, append, new(prof_graph), call_graph),
-    send(W, append, new(prof_tree), call_tree).
+    send(W, append, new(prof_tree), call_tree),
+    send(W, append, new(prof_details), details).
+
+%   A tabbed_window is a dialog, which asks for the size of its tabs as
+%   they happen to be.  That makes a window that holds just the profiler
+%   too small for the call graph.
+
+'_compute_desired_size'(W) :->
+    "Ask for my initial size"::
+    get(W, class_variable_value, size, Size),
+    send(W, size, Size).
 
 new_tab(_W, Window:window, Label:[name], Tab:tab) :<-
     "Create the tab that is to hold Window"::
