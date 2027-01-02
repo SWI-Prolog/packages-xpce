@@ -62,7 +62,9 @@
 :- use_module(library(editline),
               [el_unwrap/1, el_history_events/2, el_add_history/2, el_wrap/1]).
 :- use_module(library(solution_sequences), [distinct/2]).
-:- use_module(library(lists), [reverse/2, member/2, nth0/3]).
+:- use_module(library(lists),
+              [reverse/2, member/2, memberchk/2, nth0/3, list_to_set/2]).
+:- autoload(library(epilog_query), [query_wrapper/3, wrap_query/3]).
 :- autoload(library(epilog_safe), [code_issues/2]).
 :- use_module(library(apply), [exclude/3, maplist/3]).
 :- use_module(library(option),
@@ -780,6 +782,21 @@ initialise(PT) :->
     epilog_accelerators(P, KB),
     block_popup(PT, Terminal).
 
+%!  fill_solutions_popup(+Popup) is det.
+%
+%   Fill the menu that rewrites the query being edited.
+
+fill_solutions_popup(Popup) :-
+    findall(Group, query_wrapper(_, _, Group), Groups0),
+    list_to_set(Groups0, Groups),
+    forall(member(Group, Groups),
+           ( forall(query_wrapper(Wrapper, Label, Group),
+                    send(Popup, append,
+                         menu_item(Wrapper, @default, Label))),
+             send(Popup?members?tail, end_group, @on)
+           )),
+    send(Popup?members?tail, end_group, @off).
+
 %!  block_popup(+Terminal, +Receiver) is det.
 %
 %   The menu of the triangle in the margin, which is about the one
@@ -925,6 +942,38 @@ update_popup(PT, P:popup, Ev:event) :->
         send(PT, slot, current_link, @nil),
         send(Item, label, 'Linked file')
     ).
+
+update_solutions(PT, Popup:popup) :->
+    "Activate the ways to rewrite the query that apply to it"::
+    (   pending_query(PT, Query)
+    ->  findall(W, wrap_query(W, Query, _), Wrappers)
+    ;   Wrappers = []
+    ),
+    forall(member_chain(Item, Popup?members),
+           (   get(Item, value, Wrapper),
+               memberchk(Wrapper, Wrappers)
+           ->  send(Item, active, @on)
+           ;   send(Item, active, @off)
+           )).
+
+%!  pending_query(+PT, -Query:atom) is semidet.
+%
+%   Query is the query the user is editing.  Fails if the terminal does
+%   not read a query or reads the second or later line of one: the
+%   toplevel already has the lines before.
+
+pending_query(PT, Query) :-
+    get(PT, slot, toplevel_prompt, @on),
+    get(PT, input, tuple(TextObj, _Tail)),
+    get(TextObj, value, Query).
+
+wrap_query(PT, Wrapper:name) :->
+    "Rewrite the query being edited, see library(epilog_query)"::
+    pending_query(PT, Query),
+    wrap_query(Wrapper, Query, NewQuery),
+    !,
+    send(PT, clear_input),
+    send(PT, send_input, NewQuery).
 
 link_action(PT) :->
     "Consult, open or copy the link the popup was on"::
@@ -2896,6 +2945,13 @@ fill_menu_bar(_T, MD:tool_dialog) :->
                        message(Term, toggle_fold_previous)))),
     send(FoldPrevious, condition,
          message(Term, update_fold_previous, FoldPrevious)),
+    get(MD, menu_bar, @on, MB),
+    send(MB, append,
+         new(Solutions, pane_popup(solutions,
+                                   message(Term, wrap_query, @arg1)))),
+    fill_solutions_popup(Solutions),
+    send(Solutions, update_message,
+         message(Term, update_solutions, @receiver)),
     debug_popup(MD, Debug),
     send_list(Debug, append,
               [ new(TraceMode,

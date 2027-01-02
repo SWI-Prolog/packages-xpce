@@ -350,8 +350,8 @@ whose name is not in the chain takes the place of \verb$*$. Note that
 \const{GUI} and \verb$*$ have to be quoted:
 
 \begin{code}
-pane_menu_bar.menu_order:	[ file, settings, tools, debug, 'GUI',	  \
-				  edit, browse, compile, '*', help	  \
+pane_menu_bar.menu_order:	[ file, settings, tools, solutions, debug, \
+				  'GUI', edit, browse, compile, '*', help	  \
 				]
 \end{code}
 

@@ -771,6 +771,44 @@ test(a_line_read_by_the_query_is_not_a_query,
     enter(PT, 'hello.'),
     tabs(F, Tabs).
 
+%       The Solutions menu rewrites the query being edited.  Its items are
+%       active if there is a valid query to which they apply.
+
+solutions(PT, Active) :-
+    get(PT?frame, menu_bar, MB),
+    get(MB, member, solutions, Popup),
+    send(PT, update_solutions, Popup),
+    findall(W,
+            ( member_chain(I, Popup?members),
+              get(I, active, @on),
+              get(I, value, W)
+            ), Active).
+
+test(solutions_menu_follows_the_query,
+     [Empty, Query, NoVars, Error, Read] ==
+     [ [],
+       [count, order_by, distinct, limit, time, profile, gtrace, gddebug],
+       [count, distinct, limit, time, profile, gtrace, gddebug],
+       [], [] ]) :-
+    epilog(_F, W),
+    get(W, terminal, PT),
+    prompt(PT, '?- '),
+    solutions(PT, Empty),
+    send(PT, insert, 'p(X)'),
+    solutions(PT, Query),
+    enter(PT, '.'),
+    prompt(PT, '?- '),
+    send(PT, insert, 'p(a)'),
+    solutions(PT, NoVars),
+    enter(PT, '.'),
+    prompt(PT, '?- '),
+    send(PT, insert, 'p(a'),
+    solutions(PT, Error),
+    enter(PT, ').'),
+    prompt(PT, '|: '),                  % read/1, called by the query
+    send(PT, insert, 'p(X)'),
+    solutions(PT, Read).
+
 %       The label says all of it; the tab stack shows it shortened if
 %       it is wider than `pane_tab_stack.max_label_width'.
 

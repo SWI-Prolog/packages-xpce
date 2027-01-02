@@ -708,7 +708,7 @@ test(the_menus_of_an_editor_come_out_in_the_order_the_bar_names,
     menus(F, Names).
 
 test(and_so_do_the_menus_of_a_terminal,
-     Names == [file, settings, tools, debug, 'GUI', help]) :-
+     Names == [file, settings, tools, solutions, debug, 'GUI', help]) :-
     emacs,
     epilog_frame(@default, @default, @default, @off, @default, F),
     send(@prolog_ide, new_editor, F),

@@ -2163,7 +2163,7 @@ popup(MD, Name:name, Create:[bool], Popup:pane_popup) :<-
 %       (prolog, sgml, LaTeX, ...) or a tool pane's (xref, threads, ...).
 
 class_variable(menu_order, chain,
-               chain(file, settings, tools, debug, 'GUI',
+               chain(file, settings, tools, solutions, debug, 'GUI',
                      edit, browse, compile, '*', help),
                "Order the pulldown menus appear in").
 
