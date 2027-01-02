@@ -579,10 +579,22 @@ label_format(_IDE, Format:name) :<-
     "What a window of mine is called; a pane may overrule it"::
     Format = 'SWI-Prolog -- %s'.
 
+%       The last pane may also be on its way to another window, in which
+%       case it is in no window now.  Nothing was closed, so Prolog must
+%       not halt.  The window that gets the pane takes over as the main
+%       one.
+
 frame_empty(_IDE, F:pane_frame) :->
-    "The last pane of a window was closed"::
+    "The last pane of a window was closed or moved to another window"::
     ignore(send(F, record_arrangement)),  % it never sees ->close
-    (   get(F, attribute, main, @on)
+    (   get(F, moving_to, To),
+        send(To, instance_of, pane_frame)
+    ->  (   get(F, attribute, main, @on)
+        ->  send(To, attribute, main, @on)
+        ;   true
+        ),
+        send(F, destroy)
+    ;   get(F, attribute, main, @on)
     ->  send(F, destroy),
         (   send(@display_manager, has_visible_frames, @on)
         ->  confirm_open_frames(

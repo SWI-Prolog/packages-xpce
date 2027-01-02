@@ -133,6 +133,8 @@ variable(status_pane,     window*,        none,
          "The pane the status bar speaks for").
 variable(append_at_end,   bool := @off,   none,
          "->append_pane puts its tab at the end of the row").
+variable(moving_to,       frame* := @nil, both,
+         "Frame one of my panes is being moved to").
 variable(arranged,        bool := @off,   get,
          "The user has arranged my panes by hand").
 variable(arrangement,     prolog := none, none,

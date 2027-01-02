@@ -995,6 +995,59 @@ test(nor_with_a_terminal_in_another_window, fail) :-
     send(F2, open),
     ends(F, T, @on).
 
+%       Dragging the only pane of the main console to another window
+%       empties the console window while the terminal is in no window.
+%       This used to be taken for closing the console: Prolog halted or,
+%       if a third window kept it alive, asked what to do with the open
+%       windows.  As halt/0 ends the tests with status 0, i.e., as if they
+%       passed, the tests have such a third window.
+
+test(moving_the_console_to_a_split, [Classes, Main, Old, Asked] ==
+                                    [[picture,epilog_window], @on,
+                                     false, false]) :-
+    console_and_tool(F, T, F2),
+    drop_onto(F2, T),
+    moved_console(F, F2, Classes, Main, Old, Asked).
+test(moving_the_console_to_a_tab, [Classes, Main, Old, Asked] ==
+                                  [[picture,epilog_window], @on,
+                                   false, false]) :-
+    console_and_tool(F, T, F2),
+    send(F2?tabs, drop, T, point(1000, 5)),
+    moved_console(F, F2, Classes, Main, Old, Asked).
+test(moving_one_of_two_panes, [Classes, Main, To] ==
+                              [[picture,epilog_window], @on, @nil]) :-
+    console_and_tool(F, T, F2),
+    send(@prolog_ide, new_editor, F),
+    drop_onto(F2, T),
+    get(F, attribute, main, Main),
+    get(F, moving_to, To),
+    send(F, attribute, main, @off),     % we are not the main program
+    classes(F2, Classes).
+
+console_and_tool(F, T, F2) :-
+    no_frames,
+    emacs,
+    epilog_frame(@default, @default, @default, @on, @default, F),
+    send(F, open),
+    terminal(F, T),
+    new(F2, pane_frame(@prolog_ide, tool, new(picture))),
+    send(F2, open),
+    epilog_frame(@default, @default, @default, @off, @default, F3),
+    send(F3, open).
+
+moved_console(F, F2, Classes, Main, Old, Asked) :-
+    classes(F2, Classes),
+    (   get(F2, attribute, main, Main) -> true ; Main = @off ),
+    send(F2, attribute, main, @off),    % we are not the main program
+    (   object(F) -> Old = true ; Old = false ),
+    (   get(@display?frames, find,
+            message(@arg1?members?head, instance_of, confirm_open_frames),
+            Dialog)
+    ->  Asked = true,
+        send(Dialog, destroy)
+    ;   Asked = false
+    ).
+
 :- end_tests(mixed_panes).
 
 

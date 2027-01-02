@@ -1108,7 +1108,8 @@ drop(TF, Window:object, Pos:point) :->
     send(TF, preview_drop, @nil),
     (   drop_zone(TF, Pos, Target, Where),
         Target \== Window
-    ->  send(TF, append, Window, Target, Where),
+    ->  moving_window(Window, TF,
+                      send(TF, append, Window, Target, Where)),
         send(TF, current, Window),
         send(TF, arranged),
         (   get(TF, frame, Frame),
@@ -1423,6 +1424,34 @@ window_list(TF, Windows) :-
     chain_list(Ch, Windows),
     free(Ch).
 
+%!  moving_window(+Window, +To, :Goal) is semidet.
+%
+%   Run Goal, which moves Window to the tab or tabbed window To.  Window
+%   leaves its frame before it arrives in the other one.  If it was all
+%   the old frame had, that frame is told it is empty while Window is
+%   nowhere.  A frame that has ->moving_to is told in advance, such that
+%   it does not mistake this for Window being closed.
+
+:- meta_predicate moving_window(+, +, 0).
+
+moving_window(Window, To, Goal) :-
+    get(Window, frame, Old),
+    Old \== @nil,
+    get(To, frame, New),
+    New \== @nil,
+    New \== Old,
+    send(Old, has_send_method, moving_to),
+    !,
+    setup_call_cleanup(
+        send(Old, moving_to, New),
+        Goal,
+        (   object(Old)                 % gone if Window was its last
+        ->  send(Old, moving_to, @nil)
+        ;   true
+        )).
+moving_window(_, _, Goal) :-
+    call(Goal).
+
 %!  drop_zone(+TabFrame, +Pos, -Target, -Where) is semidet.
 %
 %   Target is the window of TabFrame that Pos is over and Where the side
@@ -1530,7 +1559,8 @@ drop(TW, Window:object, Pos:point) :->
     get(TS, insertion_at, Pos?x, Before),
     (   own_tab(TW, Window, Tab)
     ->  send(TS, place_tab, Tab, Before)   % it is a tab already: reorder it
-    ;   send(TW, append_tab, Window, Before)
+    ;   moving_window(Window, TW,
+                      send(TW, append_tab, Window, Before))
     ),
     send(TW, tabs_arranged).
 
