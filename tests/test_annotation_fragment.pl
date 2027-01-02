@@ -95,11 +95,11 @@ red_columns(E, Line, Columns) :-
     new(I, image(@nil, W, H)),
     send(I, draw_in, TI, point(0,0)),
     get(E?font, height, FH),
-    Last is min(6, H//FH-1),
+    Last is min(6, truncate(H/FH)-1),   % FH may be a float
     W1 is W-1,
     findall(Line-Columns,
             ( between(1, Last, Line),
-              Y is 2+(Line-1)*FH+FH//2,
+              Y is 2+truncate((Line-1)*FH+FH/2),
               findall(X, ( between(0, W1, X),
                            get(I, pixel, X, Y, C),
                            get(C, rgba, 0xffff0000)

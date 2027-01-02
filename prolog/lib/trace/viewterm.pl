@@ -691,7 +691,7 @@ columns(V, Columns:int) :<-
     "Number of characters that fit on a line"::
     get(V?text_image, width, Width),
     get(V?font, ex, Ex),
-    Columns is max(20, Width//Ex-2).
+    Columns is max(20, truncate(Width/Ex)-2). % Ex may be a float
 
 show_text(V, Text:prolog, Ellipses:prolog) :->
     "Show Text, adding colours"::
